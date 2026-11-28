@@ -14,6 +14,7 @@ import { GetOrgFromRequest } from '@gitroom/nestjs-libraries/user/org.from.reque
 import { MediaService } from '@gitroom/nestjs-libraries/database/prisma/media/media.service';
 import { IntegrationService } from '@gitroom/nestjs-libraries/database/prisma/integrations/integration.service';
 import { PostsService } from '@gitroom/nestjs-libraries/database/prisma/posts/posts.service';
+import { PrismaService } from '@gitroom/nestjs-libraries/database/prisma/prisma.service';
 import { UploadFactory } from '@gitroom/nestjs-libraries/upload/upload.factory';
 import { makeId } from '@gitroom/nestjs-libraries/services/make.is';
 import {
@@ -36,7 +37,7 @@ import {
  * Con "revisar", se frena después de transcribir: se editan los subtítulos y el estilo, y recién ahí se quema.
  * Los borradores se revisan y aprueban desde el calendario: nada se publica solo.
  */
-type Tipo = 'subtitulos' | 'limpio' | 'automatico' | 'clips';
+type Tipo = 'subtitulos' | 'limpio' | 'automatico' | 'clips' | 'pieza';
 
 interface Opciones {
   idioma?: string;
@@ -51,6 +52,8 @@ interface Opciones {
   maximo?: number | string;
   instruccion?: string;
   cliente?: string | null;
+  // tipo 'pieza': el video crudo de una pieza "para grabar" de un plan
+  pieza?: string;
 }
 
 interface Trabajo {
@@ -74,7 +77,7 @@ interface Trabajo {
 
 const trabajos = new Map<string, Trabajo>();
 const SEIS_HORAS = 6 * 3600 * 1000;
-const TIPOS: Tipo[] = ['subtitulos', 'limpio', 'automatico', 'clips'];
+const TIPOS: Tipo[] = ['subtitulos', 'limpio', 'automatico', 'clips', 'pieza'];
 
 // Cuánto texto admite cada red (aproximado, para que la IA no se pase)
 const LARGO: Record<string, number> = {
@@ -100,7 +103,8 @@ export class CnsAutomaticoController {
   constructor(
     private _mediaService: MediaService,
     private _integrationService: IntegrationService,
-    private _postsService: PostsService
+    private _postsService: PostsService,
+    private _prisma: PrismaService
   ) {}
 
   /** Cuentas (clientes) con sus redes, para elegir dónde dejar los borradores. */
@@ -143,6 +147,9 @@ export class CnsAutomaticoController {
     }
     if (!body?.video || !TIPOS.includes(body?.tipo)) {
       throw new BadRequestException('Falta el video o el tipo de trabajo');
+    }
+    if (body.tipo === 'pieza' && !body.opciones?.pieza) {
+      throw new BadRequestException('Falta la pieza');
     }
     if (body.tipo === 'automatico' && !body.opciones?.cuenta) {
       throw new BadRequestException('Elegí la cuenta donde dejar los borradores');
@@ -242,7 +249,7 @@ export class CnsAutomaticoController {
       return this.terminar(org, t, r.videos, r.texto, 'clip');
     }
 
-    const cortar = t.tipo !== 'subtitulos' && op.cortarSilencios !== false;
+    const cortar = t.tipo !== 'subtitulos' && op.cortarSilencios !== false; // limpio, automatico y pieza
     const opciones = {
       idioma: op.idioma || 'es',
       cortar_silencios: cortar,
@@ -306,9 +313,64 @@ export class CnsAutomaticoController {
     if (t.tipo === 'automatico') {
       await this.borradores(org, t, texto);
     }
+    if (t.tipo === 'pieza') {
+      await this.ponerEnPieza(org, t);
+    }
     t.estado = 'listo';
     t.etapa = 'listo';
     t.progreso = 100;
+  }
+
+/** El video editado reemplaza a los borradores de la pieza (mismo día, red y texto, ahora con video). */
+  private async ponerEnPieza(org: Organization, t: Trabajo) {
+    const pieza = await this._prisma.cnsPieza.findFirst({ where: { id: t.opciones.pieza, orgId: org.id } });
+    if (!pieza) {
+      throw new Error('La pieza ya no existe');
+    }
+    const media = t.medios![0];
+    await this._mediaService.editMedia(org.id, media.id, { customerId: pieza.customerId });
+    t.etapa = 'poniendo el video en los borradores';
+    for (const g of JSON.parse(pieza.grupos || '[]')) {
+      await this._postsService.deletePost(org.id, g).catch(() => null);
+    }
+    const redes = await this._prisma.integration.findMany({
+      where: { id: { in: JSON.parse(pieza.redes || '[]') }, organizationId: org.id, deletedAt: null },
+    });
+    const grupos: string[] = [];
+    for (const red of redes) {
+      const grupo = makeId(10);
+      await this._postsService.createPost(
+        org.id,
+        {
+          date: pieza.fecha.toISOString(),
+          type: 'draft',
+          shortLink: false,
+          tags: [],
+          posts: [
+            {
+              integration: red as any,
+              group: grupo,
+              settings: { __type: red.providerIdentifier } as any,
+              value: [
+                {
+                  content: pieza.leyenda || pieza.titulo,
+                  id: makeId(10),
+                  delay: 0,
+                  image: [{ id: media.id, path: media.path }],
+                } as any,
+              ],
+            },
+          ],
+        } as any,
+        'WEB' as any
+      );
+      grupos.push(grupo);
+    }
+    await this._prisma.cnsPieza.update({
+      where: { id: pieza.id },
+      data: { estado: 'lista', mediaPath: media.path, grupos: JSON.stringify(grupos), error: null },
+    });
+    t.borradores = grupos.length;
   }
 
   private async borradores(org: Organization, t: Trabajo, texto: string) {

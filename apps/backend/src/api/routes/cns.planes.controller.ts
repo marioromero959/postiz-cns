@@ -1,0 +1,379 @@
+import {
+  BadRequestException,
+  Body,
+  Controller,
+  Delete,
+  Get,
+  NotFoundException,
+  Param,
+  Post,
+  Query,
+} from '@nestjs/common';
+import { ApiTags } from '@nestjs/swagger';
+import { Organization } from '@prisma/client';
+import OpenAI from 'openai';
+import { GetOrgFromRequest } from '@gitroom/nestjs-libraries/user/org.from.request';
+import { PrismaService } from '@gitroom/nestjs-libraries/database/prisma/prisma.service';
+import { MediaService } from '@gitroom/nestjs-libraries/database/prisma/media/media.service';
+import { PostsService } from '@gitroom/nestjs-libraries/database/prisma/posts/posts.service';
+import { UploadFactory } from '@gitroom/nestjs-libraries/upload/upload.factory';
+import { makeId } from '@gitroom/nestjs-libraries/services/make.is';
+import { openAiSdkOptions } from '@gitroom/nestjs-libraries/openai/openai.config';
+import {
+  remotionDisponible,
+  renderRemotion,
+  urlInternaMedio,
+} from '@gitroom/nestjs-libraries/videos/remotion/remotion.client';
+
+/**
+ * CNS: planes de contenido generados con el cerebro (método + ficha y ejemplos del cliente).
+ * Cada pieza: si se puede hacer con Remotion (reel de texto o de fotos del cliente) se genera el video con
+ * su marca; si necesita a alguien en cámara queda "para grabar" con el guion. En los dos casos se crea un
+ * BORRADOR por red elegida (se revisan y aprueban en el calendario; nada se publica solo).
+ */
+const MODELO = () => process.env.CNS_CONTENIDO_MODEL || 'openai/gpt-4.1';
+const ZONA = '-03:00';
+
+interface Plan {
+  org: string;
+  estado: 'procesando' | 'listo' | 'error';
+  etapa: string;
+  progreso: number;
+  error?: string;
+  cliente: string;
+  piezas: number;
+  videos: number;
+  creado: number;
+}
+const planes = new Map<string, Plan>();
+
+interface PiezaIA {
+  fecha: string;
+  hora?: string;
+  titulo: string;
+  objetivo?: string;
+  formato: 'remotion-texto' | 'remotion-fotos' | 'grabar';
+  gancho: string;
+  frases?: string[];
+  fotos?: number[];
+  textos_fotos?: string[];
+  cierre?: string;
+  guion?: string;
+  leyenda: string;
+}
+
+@ApiTags('CNS')
+@Controller('/cns')
+export class CnsPlanesController {
+  private storage = UploadFactory.createStorage();
+  private openai = new OpenAI(openAiSdkOptions());
+
+  constructor(
+    private _prisma: PrismaService,
+    private _mediaService: MediaService,
+    private _postsService: PostsService
+  ) {}
+
+  @Post('/planes')
+  async crear(
+    @GetOrgFromRequest() org: Organization,
+    @Body()
+    body: {
+      cliente: string;
+      desde: string;
+      semanas?: number;
+      porSemana?: number;
+      redes: string[];
+      indicaciones?: string;
+      generarVideos?: boolean;
+    }
+  ) {
+    const cliente = await this._prisma.customer.findFirst({
+      where: { id: body?.cliente, orgId: org.id, deletedAt: null },
+    });
+    if (!cliente) throw new BadRequestException('Elegí un cliente');
+    const redes = await this._prisma.integration.findMany({
+      where: { id: { in: body.redes || [] }, organizationId: org.id, deletedAt: null, disabled: false },
+    });
+    if (!redes.length) throw new BadRequestException('Elegí al menos una red del cliente');
+    const desde = /^\d{4}-\d{2}-\d{2}$/.test(body.desde || '') ? body.desde : new Date().toISOString().slice(0, 10);
+    const id = makeId(16);
+    const p: Plan = {
+      org: org.id,
+      estado: 'procesando',
+      etapa: 'leyendo el cerebro y la marca',
+      progreso: 2,
+      cliente: cliente.name,
+      piezas: 0,
+      videos: 0,
+      creado: Date.now(),
+    };
+    planes.set(id, p);
+    this.generar(org, p, id, cliente, redes, {
+      desde,
+      semanas: Math.max(1, Math.min(4, Number(body.semanas) || 1)),
+      porSemana: Math.max(1, Math.min(7, Number(body.porSemana) || 3)),
+      indicaciones: String(body.indicaciones || '').slice(0, 1500),
+      generarVideos: body.generarVideos !== false && remotionDisponible(),
+    }).catch((e) => {
+      p.estado = 'error';
+      p.error = String(e?.message || e).slice(0, 500);
+    });
+    return { id };
+  }
+
+  @Get('/planes/:id')
+  estado(@GetOrgFromRequest() org: Organization, @Param('id') id: string) {
+    const p = planes.get(id);
+    if (!p || p.org !== org.id) throw new NotFoundException();
+    const { org: _o, ...resto } = p;
+    return resto;
+  }
+
+  /** Piezas de los planes. estado: para-grabar | generando | lista | error. */
+  @Get('/piezas')
+  async piezas(@GetOrgFromRequest() org: Organization, @Query('cliente') cliente?: string, @Query('estado') estado?: string) {
+    return this._prisma.cnsPieza.findMany({
+      where: { orgId: org.id, ...(cliente ? { customerId: cliente } : {}), ...(estado ? { estado } : {}) },
+      orderBy: { fecha: 'asc' },
+      take: 200,
+    });
+  }
+
+  /** Borra la pieza y sus borradores del calendario. */
+  @Delete('/piezas/:id')
+  async borrarPieza(@GetOrgFromRequest() org: Organization, @Param('id') id: string) {
+    const pieza = await this._prisma.cnsPieza.findFirst({ where: { id, orgId: org.id } });
+    if (!pieza) throw new NotFoundException();
+    for (const g of JSON.parse(pieza.grupos || '[]')) {
+      await this._postsService.deletePost(org.id, g).catch(() => null);
+    }
+    await this._prisma.cnsPieza.delete({ where: { id } });
+    return { ok: true };
+  }
+
+  // ---------------------------------------------------------------------------
+
+  private async contexto(org: Organization, clienteId: string) {
+    const recortar = (notas: { titulo: string; contenido: string }[], maximo: number) => {
+      let total = 0;
+      const partes: string[] = [];
+      for (const n of notas) {
+        const bloque = `## ${n.titulo}\n${n.contenido}`;
+        if (total + bloque.length > maximo) {
+          if (maximo - total > 2000) partes.push(bloque.slice(0, maximo - total) + '\n[...]');
+          break;
+        }
+        partes.push(bloque);
+        total += bloque.length;
+      }
+      return partes.join('\n\n');
+    };
+    const metodo = await this._prisma.cnsNota.findMany({
+      where: { orgId: org.id, customerId: null, usarEnIa: true },
+      orderBy: { orden: 'asc' },
+    });
+    const delCliente = await this._prisma.cnsNota.findMany({
+      where: { orgId: org.id, customerId: clienteId, usarEnIa: true },
+      orderBy: { orden: 'asc' },
+    });
+    const fotos = await this._prisma.media.findMany({
+      where: { organizationId: org.id, customerId: clienteId, deletedAt: null },
+      orderBy: { createdAt: 'desc' },
+      take: 60,
+    });
+    const imagenes = fotos.filter((f) => !/\.(mp4|mov|webm|m4v)$/i.test(f.path)).slice(0, 30);
+    return {
+      metodo: recortar(metodo, 45000),
+      fichas: recortar(delCliente.filter((n) => n.tipo === 'ficha'), 15000),
+      ejemplos: recortar(delCliente.filter((n) => n.tipo !== 'ficha'), 20000),
+      imagenes,
+    };
+  }
+
+  private async generar(
+    org: Organization,
+    p: Plan,
+    planId: string,
+    cliente: { id: string; name: string },
+    redes: any[],
+    op: { desde: string; semanas: number; porSemana: number; indicaciones: string; generarVideos: boolean }
+  ) {
+    const marca = await this._prisma.cnsMarca.findUnique({ where: { customerId: cliente.id } });
+    const ctx = await this.contexto(org, cliente.id);
+    const total = op.semanas * op.porSemana;
+    const hasta = new Date(new Date(op.desde + 'T12:00:00Z').getTime() + (op.semanas * 7 - 1) * 86400000)
+      .toISOString()
+      .slice(0, 10);
+
+    // 1) El plan, escrito por la IA con el método y el material del cliente
+    p.etapa = 'la IA está armando el plan';
+    p.progreso = 8;
+    const respuesta = await this.openai.chat.completions.create({
+      model: MODELO(),
+      response_format: { type: 'json_object' },
+      temperature: 0.8,
+      max_tokens: 12000,
+      messages: [
+        {
+          role: 'system',
+          content:
+            'Sos el estratega de contenido de Código Norte Soluciones (CNS). Armás planes y guiones para redes de sus clientes ' +
+            'siguiendo AL PIE DE LA LETRA el método y las reglas que te paso (no inventar datos, cifras, casos ni promesas; marcar [dato] si falta algo; ' +
+            'español rioplatense; un objetivo y un CTA por pieza; mezcla de 2 piezas de comunidad por cada 1 de venta; ganchos del banco adaptados).\n\n' +
+            'Para cada pieza elegí el formato:\n' +
+            '- "remotion-texto": un reel de texto animado (gancho + 3 a 6 frases cortas + cierre). Para tips, listas, mitos, preguntas, frases, promociones.\n' +
+            '- "remotion-fotos": fotos del cliente con un texto en cada una (solo si hay fotos en su biblioteca; indicá los números de las fotos).\n' +
+            '- "grabar": necesita a una persona en cámara (opinión, historia, detrás de escena, demo). Escribí el guion para grabar segundo a segundo ' +
+            '(gancho A y B, qué se dice, qué se muestra, texto en pantalla, CTA).\n' +
+            'Preferí remotion cuando la pieza funcione sin persona; usá "grabar" cuando la cara y la voz sean la clave.\n\n' +
+            'Respondé SOLO un JSON: {"piezas": [{"fecha": "YYYY-MM-DD", "hora": "HH:MM", "titulo": "...", "objetivo": "conocer|confiar|consultar", ' +
+            '"formato": "remotion-texto|remotion-fotos|grabar", "gancho": "...", "frases": ["..."], "fotos": [1,2,3], "textos_fotos": ["..."], ' +
+            '"cierre": "...", "guion": "...", "leyenda": "texto para publicar con el video, con CTA y hashtags si corresponde"}]}. ' +
+            'Las frases y textos en pantalla: cortas (máximo 8 palabras), sin emojis.',
+        },
+        {
+          role: 'user',
+          content:
+            `# MÉTODO Y REGLAS (para todos los clientes)\n${ctx.metodo}\n\n` +
+            `# CLIENTE: ${cliente.name}\n## Ficha\n${ctx.fichas || '(sin ficha: no inventes datos del negocio)'}\n\n` +
+            `## Material anterior (ejemplos de su contenido, para mantener estilo sin repetir)\n${ctx.ejemplos || '(sin ejemplos)'}\n\n` +
+            `## Marca\nTono: ${marca?.tono || '(sin definir)'}\nWeb o usuario: ${marca?.web || '(sin definir)'}\n\n` +
+            `## Fotos en su biblioteca\n${
+              ctx.imagenes.length
+                ? ctx.imagenes.map((f, i) => `${i + 1}. ${f.originalName || f.name}${f.alt ? ` — ${f.alt}` : ''}`).join('\n')
+                : '(no hay fotos: no uses "remotion-fotos")'
+            }\n\n` +
+            `## Redes donde se publica\n${redes.map((r) => `${r.providerIdentifier} (${r.name})`).join(', ')}\n\n` +
+            (op.indicaciones ? `## Indicaciones de este plan\n${op.indicaciones}\n\n` : '') +
+            `Armá ${total} piezas entre ${op.desde} y ${hasta} (${op.porSemana} por semana, repartidas en días distintos, en horarios buenos para esas redes).` +
+            (op.generarVideos ? '' : ' Esta vez NO se generan videos: todas las piezas tienen que ser "grabar".'),
+        },
+      ],
+    });
+    let piezas: PiezaIA[] = [];
+    try {
+      piezas = (JSON.parse(respuesta.choices[0]?.message?.content || '{}').piezas || []).slice(0, total + 2);
+    } catch {
+      throw new Error('La IA no devolvió un plan válido, probá de nuevo');
+    }
+    if (!piezas.length) throw new Error('La IA no devolvió piezas');
+    p.piezas = piezas.length;
+
+    const marcaVideo = {
+      colorFondo: marca?.colorFondo,
+      colorTexto: marca?.colorTexto,
+      colorAcento: marca?.colorAcento,
+      logo: urlInternaMedio(marca?.logoPath),
+      nombre: cliente.name,
+    };
+
+    // 2) Cada pieza: video con Remotion (si se puede) + un borrador por red
+    for (const [i, pz] of piezas.entries()) {
+      p.etapa = `pieza ${i + 1} de ${piezas.length}: ${pz.titulo}`.slice(0, 120);
+      p.progreso = 15 + Math.round((i / piezas.length) * 83);
+      const fecha = new Date(`${pz.fecha}T${/^\d{2}:\d{2}$/.test(pz.hora || '') ? pz.hora : '19:00'}:00${ZONA}`);
+      const fechaOk = isNaN(fecha.getTime()) ? new Date(Date.now() + (i + 1) * 86400000) : fecha;
+      let formato = pz.formato;
+      if (formato === 'remotion-fotos' && (ctx.imagenes.length < 2 || !(pz.fotos || []).length)) formato = 'remotion-texto';
+      if (!op.generarVideos && formato !== 'grabar') formato = 'grabar';
+
+      const pieza = await this._prisma.cnsPieza.create({
+        data: {
+          orgId: org.id,
+          customerId: cliente.id,
+          plan: planId,
+          fecha: fechaOk,
+          formato,
+          estado: formato === 'grabar' ? 'para-grabar' : 'generando',
+          titulo: String(pz.titulo || 'Pieza').slice(0, 200),
+          objetivo: pz.objetivo || null,
+          guion:
+            formato === 'grabar'
+              ? String(pz.guion || '')
+              : [pz.gancho, ...(pz.frases || pz.textos_fotos || []), pz.cierre].filter(Boolean).join('\n'),
+          leyenda: String(pz.leyenda || ''),
+          datos: JSON.stringify(pz),
+          redes: JSON.stringify(redes.map((r) => r.id)),
+        },
+      });
+
+      let media: { id: string; path: string } | null = null;
+      if (formato !== 'grabar') {
+        try {
+          const comunes = { cierre: pz.cierre || 'Escribinos', web: marca?.web || '', acento: marca?.colorAcento, marca: marcaVideo };
+          const video =
+            formato === 'remotion-fotos'
+              ? await renderRemotion('fotos-con-texto', 'vertical', {
+                  ...comunes,
+                  titulo: pz.gancho,
+                  fotos: (pz.fotos || [])
+                    .map((n) => ctx.imagenes[Number(n) - 1])
+                    .filter(Boolean)
+                    .slice(0, 6)
+                    .map((f) => urlInternaMedio(f!.path)),
+                  textos: (pz.textos_fotos || []).join('\n'),
+                })
+              : await renderRemotion('reel-texto', 'vertical', {
+                  ...comunes,
+                  gancho: pz.gancho,
+                  frases: (pz.frases || []).join('\n'),
+                  tema: 'oscuro',
+                });
+          const archivo = await this.storage.uploadSimple(video);
+          const guardado = await this._mediaService.saveFile(org.id, archivo.split('/').pop()!, archivo, `${pz.titulo} (plan)`);
+          await this._mediaService.editMedia(org.id, guardado.id, { customerId: cliente.id });
+          media = { id: guardado.id, path: guardado.path };
+          p.videos++;
+        } catch (e: any) {
+          await this._prisma.cnsPieza.update({
+            where: { id: pieza.id },
+            data: { estado: 'para-grabar', formato: 'grabar', error: `No se pudo generar el video: ${String(e?.message || e).slice(0, 200)}` },
+          });
+        }
+      }
+
+      const grupos: string[] = [];
+      for (const red of redes) {
+        const grupo = makeId(10);
+        await this._postsService.createPost(
+          org.id,
+          {
+            date: fechaOk.toISOString(),
+            type: 'draft',
+            shortLink: false,
+            tags: [],
+            posts: [
+              {
+                integration: red,
+                group: grupo,
+                settings: { __type: red.providerIdentifier } as any,
+                value: [
+                  {
+                    content: pz.leyenda || pz.titulo,
+                    id: makeId(10),
+                    delay: 0,
+                    image: media ? [{ id: media.id, path: media.path }] : [],
+                  } as any,
+                ],
+              },
+            ],
+          } as any,
+          'WEB' as any
+        );
+        grupos.push(grupo);
+      }
+      await this._prisma.cnsPieza.update({
+        where: { id: pieza.id },
+        data: {
+          grupos: JSON.stringify(grupos),
+          ...(media ? { mediaPath: media.path, estado: 'lista' } : {}),
+        },
+      });
+    }
+
+    p.estado = 'listo';
+    p.etapa = 'listo';
+    p.progreso = 100;
+  }
+}

@@ -58,7 +58,7 @@ interface Subtitulo {
   texto: string;
 }
 
-type Tipo = 'subtitulos' | 'limpio' | 'automatico' | 'clips';
+type Tipo = 'subtitulos' | 'limpio' | 'automatico' | 'clips' | 'pieza';
 
 interface EstadoTrabajo {
   tipo: Tipo;
@@ -107,6 +107,7 @@ const TITULOS: Record<Tipo, string> = {
   limpio: 'Video limpio',
   automatico: 'Editar y publicar',
   clips: 'Clips',
+  pieza: 'Video de una pieza',
 };
 
 const campo =

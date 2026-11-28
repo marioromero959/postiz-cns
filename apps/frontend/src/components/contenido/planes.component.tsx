@@ -1,0 +1,371 @@
+'use client';
+
+// CNS: generar planes de contenido por cliente, ver las piezas y subir el video de las que hay que grabar.
+import { FC, useEffect, useMemo, useRef, useState } from 'react';
+import useSWR from 'swr';
+import { useFetch } from '@gitroom/helpers/utils/custom.fetch';
+import { useToaster } from '@gitroom/react/toaster/toaster';
+import { deleteDialog } from '@gitroom/react/helpers/delete.dialog';
+
+interface Cuenta {
+  id: string;
+  nombre: string;
+  redes: { id: string; nombre: string; red: string; reconectar: boolean }[];
+}
+interface Cliente {
+  id: string;
+  nombre: string;
+  medios: number;
+  marca?: any;
+}
+interface Pieza {
+  id: string;
+  customerId: string;
+  fecha: string;
+  formato: string;
+  estado: string;
+  titulo: string;
+  objetivo?: string | null;
+  guion: string;
+  leyenda: string;
+  mediaPath?: string | null;
+  error?: string | null;
+  grupos: string;
+}
+
+export const campo =
+  'w-full bg-newBgColorInner border border-newTableBorder rounded-[8px] text-newTextColor px-[12px] py-[9px] outline-none focus:border-[#0E82EC]';
+export const boton =
+  'h-[34px] px-[12px] rounded-[8px] text-[13px] flex items-center justify-center gap-[6px] border border-newTableBorder hover:border-[#0E82EC] hover:text-[#0E82EC] transition-colors disabled:opacity-50';
+export const botonPrincipal =
+  'h-[38px] px-[16px] rounded-[8px] text-[14px] font-[600] text-white bg-[#0E82EC] hover:bg-[#0A67BD] flex items-center justify-center gap-[8px] transition-colors disabled:opacity-60';
+
+const BARRA: FC<{ progreso: number; error?: boolean }> = ({ progreso, error }) => (
+  <div className="h-[6px] w-full rounded-full bg-newTableBorder overflow-hidden">
+    <div
+      className={`h-full rounded-full transition-all duration-700 ${error ? 'bg-red-400' : 'bg-[#0E82EC]'}`}
+      style={{ width: `${error ? 100 : Math.max(3, progreso)}%` }}
+    />
+  </div>
+);
+
+const ESTADOS: Record<string, [string, string]> = {
+  'para-grabar': ['Para grabar', 'bg-amber-500'],
+  generando: ['Generando', 'bg-[#0E82EC]'],
+  lista: ['Con video', 'bg-emerald-500'],
+  error: ['Error', 'bg-red-500'],
+};
+
+const fechaLarga = (d: string) =>
+  new Date(d).toLocaleString('es-AR', { weekday: 'short', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
+
+/** Generar un plan. */
+export const GenerarPlan: FC<{ onListo: () => void }> = ({ onListo }) => {
+  const fetch = useFetch();
+  const toaster = useToaster();
+  const { data: clientes } = useSWR<Cliente[]>('cns-clientes', async () => (await fetch('/cns/clientes')).json());
+  const { data: cuentas } = useSWR<{ cuentas: Cuenta[] }>('cns-cuentas', async () => (await fetch('/cns/cuentas')).json());
+  const [cliente, setCliente] = useState('');
+  const [redes, setRedes] = useState<string[]>([]);
+  const manana = new Date(Date.now() + 86400000).toISOString().slice(0, 10);
+  const [desde, setDesde] = useState(manana);
+  const [semanas, setSemanas] = useState(1);
+  const [porSemana, setPorSemana] = useState(3);
+  const [videos, setVideos] = useState(true);
+  const [indicaciones, setIndicaciones] = useState('');
+  const [plan, setPlan] = useState<{ id: string; estado?: string; etapa?: string; progreso?: number; error?: string; piezas?: number; videos?: number } | null>(null);
+  const listaClientes = Array.isArray(clientes) ? clientes : [];
+  const redesCliente = useMemo(() => (cuentas?.cuentas || []).find((c) => c.id === cliente)?.redes || [], [cuentas, cliente]);
+
+  useEffect(() => {
+    if (!cliente && listaClientes.length) setCliente(listaClientes[0].id);
+  }, [listaClientes.length]);
+  useEffect(() => setRedes(redesCliente.map((r) => r.id)), [cliente, redesCliente.length]);
+
+  useEffect(() => {
+    if (!plan?.id || plan.estado === 'listo' || plan.estado === 'error') return;
+    const t = setInterval(async () => {
+      const r = await fetch(`/cns/planes/${plan.id}`);
+      if (!r.ok) return;
+      const s = await r.json();
+      setPlan({ id: plan.id, ...s });
+      if (s.estado === 'listo') {
+        toaster.show(`Plan listo: ${s.piezas} piezas, ${s.videos} con video. Los borradores están en el calendario.`, 'success');
+        onListo();
+      }
+    }, 3000);
+    return () => clearInterval(t);
+  }, [plan?.id, plan?.estado]);
+
+  const empezar = async () => {
+    const r = await fetch('/cns/planes', {
+      method: 'POST',
+      body: JSON.stringify({ cliente, redes, desde, semanas, porSemana, generarVideos: videos, indicaciones }),
+    });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok || !j?.id) {
+      toaster.show(j?.message || 'No se pudo empezar', 'warning');
+      return;
+    }
+    setPlan({ id: j.id, estado: 'procesando', etapa: 'empezando', progreso: 1 });
+  };
+
+  const enCurso = plan && plan.estado !== 'listo' && plan.estado !== 'error';
+  return (
+    <div className="flex flex-col gap-[16px] max-w-[760px]">
+      <div className="text-[13px] opacity-70">
+        La IA arma el plan con tu método y el material del cliente. Lo que se puede hacer sin persona en cámara lo
+        genera con Remotion (con la marca del cliente); lo demás queda <b>para grabar</b> con su guion. Todo entra al
+        calendario como borrador, una publicación por red: nada se publica solo.
+      </div>
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-[14px]">
+        <label className="flex flex-col gap-[6px]">
+          <span className="text-[14px]">Cliente</span>
+          <select className={campo} value={cliente} onChange={(e) => setCliente(e.target.value)} disabled={!!enCurso}>
+            {listaClientes.map((c) => (
+              <option key={c.id} value={c.id}>
+                {c.nombre}
+              </option>
+            ))}
+          </select>
+          {cliente && !listaClientes.find((c) => c.id === cliente)?.marca && (
+            <span className="text-[12px] text-amber-500">Este cliente no tiene kit de marca: cargalo en Biblioteca para que los videos salgan con su marca.</span>
+          )}
+        </label>
+        <label className="flex flex-col gap-[6px]">
+          <span className="text-[14px]">Desde</span>
+          <input type="date" className={campo} value={desde} onChange={(e) => setDesde(e.target.value)} disabled={!!enCurso} />
+        </label>
+        <label className="flex flex-col gap-[6px]">
+          <span className="text-[14px]">Semanas</span>
+          <select className={campo} value={semanas} onChange={(e) => setSemanas(Number(e.target.value))} disabled={!!enCurso}>
+            {[1, 2, 3, 4].map((n) => (
+              <option key={n} value={n}>
+                {n}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label className="flex flex-col gap-[6px]">
+          <span className="text-[14px]">Piezas por semana</span>
+          <select className={campo} value={porSemana} onChange={(e) => setPorSemana(Number(e.target.value))} disabled={!!enCurso}>
+            {[1, 2, 3, 4, 5, 6, 7].map((n) => (
+              <option key={n} value={n}>
+                {n}
+              </option>
+            ))}
+          </select>
+        </label>
+      </div>
+      <div className="flex flex-col gap-[6px]">
+        <span className="text-[14px]">Redes</span>
+        {redesCliente.length ? (
+          <div className="flex flex-wrap gap-[8px]">
+            {redesCliente.map((r) => (
+              <label
+                key={r.id}
+                className={`flex items-center gap-[6px] px-[10px] h-[32px] rounded-full border text-[13px] cursor-pointer ${
+                  redes.includes(r.id) ? 'border-[#0E82EC] bg-[#0E82EC]/10' : 'border-newTableBorder'
+                }`}
+              >
+                <input
+                  type="checkbox"
+                  checked={redes.includes(r.id)}
+                  onChange={(e) => setRedes(e.target.checked ? [...redes, r.id] : redes.filter((x) => x !== r.id))}
+                />
+                {r.nombre} <span className="opacity-60">({r.red})</span>
+                {r.reconectar && <span className="text-amber-500">· reconectar</span>}
+              </label>
+            ))}
+          </div>
+        ) : (
+          <span className="text-[12px] opacity-70">
+            Este cliente no tiene redes conectadas. Conectalas en el calendario y agrupalas bajo su nombre.
+          </span>
+        )}
+      </div>
+      <label className="flex items-center gap-[10px] text-[14px] cursor-pointer">
+        <input type="checkbox" checked={videos} onChange={(e) => setVideos(e.target.checked)} disabled={!!enCurso} />
+        Generar con Remotion los videos que se puedan (si no, todo queda para grabar)
+      </label>
+      <label className="flex flex-col gap-[6px]">
+        <span className="text-[14px]">Indicaciones para este plan (opcional)</span>
+        <textarea
+          className={campo}
+          rows={3}
+          value={indicaciones}
+          onChange={(e) => setIndicaciones(e.target.value)}
+          placeholder="Ej: diciembre, promo de Navidad Morena; una pieza de curiosidades del café; que inviten a reservar por WhatsApp"
+          disabled={!!enCurso}
+        />
+      </label>
+      {plan && (
+        <div className="flex flex-col gap-[6px] p-[12px] rounded-[10px] border border-[#0E82EC]/30">
+          <div className="flex justify-between text-[13px]">
+            <span>{plan.estado === 'error' ? plan.error : plan.etapa}</span>
+            <b className="text-[#0E82EC]">{plan.estado === 'error' ? '' : `${plan.progreso || 0}%`}</b>
+          </div>
+          <BARRA progreso={plan.progreso || 0} error={plan.estado === 'error'} />
+          {plan.estado === 'listo' && (
+            <span className="text-[13px]">
+              Listo: {plan.piezas} piezas ({plan.videos} con video). Mirá la pestaña <b>Piezas</b> y el calendario.
+            </span>
+          )}
+        </div>
+      )}
+      <div>
+        <button className={botonPrincipal} disabled={!!enCurso || !cliente || !redes.length} onClick={empezar}>
+          {enCurso ? 'Generando...' : 'Generar plan'}
+        </button>
+      </div>
+    </div>
+  );
+};
+
+/** Subir el video crudo de una pieza: se corta, se subtitula y queda en sus borradores. */
+const SubirVideoPieza: FC<{ pieza: Pieza; onListo: () => void }> = ({ pieza, onListo }) => {
+  const fetch = useFetch();
+  const toaster = useToaster();
+  const archivo = useRef<HTMLInputElement>(null);
+  const [trabajo, setTrabajo] = useState<string | null>(null);
+  const [estado, setEstado] = useState<{ etapa?: string; progreso?: number; estado?: string; error?: string } | null>(null);
+
+  useEffect(() => {
+    if (!trabajo) return;
+    const t = setInterval(async () => {
+      const r = await fetch(`/cns/trabajos/${trabajo}`);
+      if (!r.ok) return;
+      const s = await r.json();
+      setEstado(s);
+      if (s.estado === 'listo') {
+        clearInterval(t);
+        toaster.show(`"${pieza.titulo}": el video ya está en sus borradores`, 'success');
+        onListo();
+      }
+      if (s.estado === 'error') clearInterval(t);
+    }, 3000);
+    return () => clearInterval(t);
+  }, [trabajo]);
+
+  const subir = async (f?: File) => {
+    if (!f) return;
+    setEstado({ etapa: 'subiendo el video', progreso: 1 });
+    const form = new FormData();
+    form.append('file', f);
+    const r = await fetch('/media/upload-simple', { method: 'POST', body: form });
+    const medio = await r.json().catch(() => null);
+    if (!r.ok || !medio?.id) {
+      setEstado(null);
+      toaster.show('No se pudo subir el video', 'warning');
+      return;
+    }
+    await fetch(`/media/${medio.id}/editar`, { method: 'POST', body: JSON.stringify({ customerId: pieza.customerId }) });
+    const j = await (
+      await fetch('/cns/trabajos', {
+        method: 'POST',
+        body: JSON.stringify({
+          tipo: 'pieza',
+          video: medio.path,
+          nombre: pieza.titulo,
+          opciones: { pieza: pieza.id, cliente: pieza.customerId, cortarSilencios: true, estilo: 'clasico', posicion: 'abajo' },
+        }),
+      })
+    ).json();
+    setTrabajo(j.id);
+  };
+
+  if (estado) {
+    return (
+      <div className="flex flex-col gap-[4px] min-w-[220px]">
+        <span className="text-[12px] opacity-80">{estado.estado === 'error' ? estado.error : estado.etapa}</span>
+        <BARRA progreso={estado.progreso || 0} error={estado.estado === 'error'} />
+      </div>
+    );
+  }
+  return (
+    <>
+      <input ref={archivo} type="file" accept="video/*" className="hidden" onChange={(e) => subir(e.target.files?.[0])} />
+      <button className={botonPrincipal} onClick={() => archivo.current?.click()}>
+        Subir video crudo
+      </button>
+    </>
+  );
+};
+
+/** Lista de piezas (todas o solo las de grabar). */
+export const ListaPiezas: FC<{ soloGrabar?: boolean; version: number }> = ({ soloGrabar, version }) => {
+  const fetch = useFetch();
+  const { data: clientes } = useSWR<Cliente[]>('cns-clientes', async () => (await fetch('/cns/clientes')).json());
+  const [cliente, setCliente] = useState('');
+  const { data, mutate } = useSWR<Pieza[]>(`cns-piezas-${cliente}-${soloGrabar}-${version}`, async () =>
+    (await fetch(`/cns/piezas?${new URLSearchParams({ ...(cliente ? { cliente } : {}), ...(soloGrabar ? { estado: 'para-grabar' } : {}) })}`)).json()
+  );
+  const [abierta, setAbierta] = useState<string | null>(null);
+  const lista = Array.isArray(data) ? data : [];
+  const nombreCliente = (id: string) => (Array.isArray(clientes) ? clientes : []).find((c) => c.id === id)?.nombre || '';
+
+  const borrar = async (p: Pieza) => {
+    if (!(await deleteDialog(`¿Borrar "${p.titulo}" y sus borradores del calendario?`, 'Sí, borrar', 'Borrar pieza', 'Cancelar'))) return;
+    await fetch(`/cns/piezas/${p.id}`, { method: 'DELETE' });
+    mutate();
+  };
+
+  return (
+    <div className="flex flex-col gap-[12px]">
+      <div className="flex items-center gap-[10px]">
+        <select className={`${campo} !w-auto`} value={cliente} onChange={(e) => setCliente(e.target.value)}>
+          <option value="">Todos los clientes</option>
+          {(Array.isArray(clientes) ? clientes : []).map((c) => (
+            <option key={c.id} value={c.id}>
+              {c.nombre}
+            </option>
+          ))}
+        </select>
+        <span className="text-[13px] opacity-60">{lista.length} piezas</span>
+      </div>
+      {!lista.length && (
+        <div className="opacity-60 text-[14px] py-[30px] text-center">
+          {soloGrabar ? 'No hay nada pendiente de grabar.' : 'Todavía no hay piezas. Generá un plan.'}
+        </div>
+      )}
+      {lista.map((p) => {
+        const [etiqueta, color] = ESTADOS[p.estado] || [p.estado, 'bg-gray-500'];
+        const abiertaEsta = abierta === p.id || soloGrabar;
+        return (
+          <div key={p.id} className="flex flex-col gap-[10px] p-[14px] rounded-[12px] border border-newTableBorder bg-newBgColor">
+            <div className="flex flex-wrap items-center gap-[10px] justify-between">
+              <div className="flex items-center gap-[10px] min-w-0">
+                <span className={`text-[11px] px-[8px] py-[2px] rounded-full text-white ${color}`}>{etiqueta}</span>
+                <span className="text-[12px] opacity-60 shrink-0">{fechaLarga(p.fecha)}</span>
+                {!cliente && <span className="text-[12px] opacity-60 shrink-0">· {nombreCliente(p.customerId)}</span>}
+                <button className="text-[14px] font-[600] truncate text-start" onClick={() => setAbierta(abierta === p.id ? null : p.id)}>
+                  {p.titulo}
+                </button>
+              </div>
+              <div className="flex items-center gap-[8px]">
+                {p.estado === 'para-grabar' && <SubirVideoPieza pieza={p} onListo={() => mutate()} />}
+                <button className={`${boton} !text-red-400`} onClick={() => borrar(p)}>
+                  Borrar
+                </button>
+              </div>
+            </div>
+            {p.error && <span className="text-[12px] text-amber-500">{p.error}</span>}
+            {abiertaEsta && (
+              <div className="grid grid-cols-1 lg:grid-cols-[1fr_1fr_180px] gap-[12px]">
+                <div className="flex flex-col gap-[4px]">
+                  <span className="text-[12px] font-[700] opacity-70">{p.formato === 'grabar' ? 'GUION PARA GRABAR' : 'TEXTO DEL VIDEO'}</span>
+                  <div className="text-[13px] whitespace-pre-wrap p-[10px] rounded-[8px] bg-newBgColorInner max-h-[320px] overflow-y-auto">{p.guion}</div>
+                </div>
+                <div className="flex flex-col gap-[4px]">
+                  <span className="text-[12px] font-[700] opacity-70">LEYENDA (va en los borradores)</span>
+                  <div className="text-[13px] whitespace-pre-wrap p-[10px] rounded-[8px] bg-newBgColorInner max-h-[320px] overflow-y-auto">{p.leyenda}</div>
+                </div>
+                {p.mediaPath && <video src={p.mediaPath} controls className="w-full rounded-[8px] bg-black max-h-[320px]" />}
+              </div>
+            )}
+          </div>
+        );
+      })}
+    </div>
+  );
+};
