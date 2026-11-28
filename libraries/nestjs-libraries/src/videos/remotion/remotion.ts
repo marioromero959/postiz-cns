@@ -102,6 +102,11 @@ export class Remotion extends VideoAbstract<RemotionParams> {
       .map((s: any) => String(s?.voiceText || '').trim())
       .filter(Boolean)
       .slice(0, campo.maximo || 6);
+    if (!frases.length) {
+      throw new Error(
+        'La IA no respondió (OmniRoute). Escribí las frases a mano o probá de nuevo más tarde.'
+      );
+    }
     return { ...fields, [campo.nombre]: frases.join('\n') };
   }
 
