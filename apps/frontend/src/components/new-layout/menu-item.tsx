@@ -24,7 +24,7 @@ export const MenuItem: FC<{
       <div className="flex w-full origin-center items-center justify-center custom:scale-90">
         {icon}
       </div>
-      <div className="w-full text-center leading-[1.15] break-words custom:text-[9px] minCustom:text-[10px]">
+      <div className="w-full text-center leading-[1.15] whitespace-nowrap tracking-[-0.2px] custom:text-[8.5px] minCustom:text-[9.5px]">
         {label}
       </div>
     </>
