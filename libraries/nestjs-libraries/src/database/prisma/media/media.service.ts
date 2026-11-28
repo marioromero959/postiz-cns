@@ -517,13 +517,20 @@ export class MediaService {
         org,
         'ai_videos',
         async () => {
-          const loadedData = await video.instance.process(
+          const loadedData: string | string[] = await video.instance.process(
             body.output,
             body.customParams
           );
 
-          const file = await this.storage.uploadSimple(loadedData);
-          return this.saveFile(org.id, file.split('/').pop(), file);
+          // CNS: algunas herramientas (AutoClip) devuelven varios videos. Se guardan todos en la
+          // biblioteca y se devuelve el primero, que es el que se adjunta a la publicación.
+          const lista = Array.isArray(loadedData) ? loadedData : [loadedData];
+          const guardados: Awaited<ReturnType<MediaService['saveFile']>>[] = [];
+          for (const item of lista) {
+            const file = await this.storage.uploadSimple(item);
+            guardados.push(await this.saveFile(org.id, file.split('/').pop(), file));
+          }
+          return guardados[0];
         }
       );
     } catch (err) {

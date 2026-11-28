@@ -1,0 +1,3 @@
+autoclip-mcp==1.6.3
+videocaptioner==1.4.2
+faster-whisper==1.2.1

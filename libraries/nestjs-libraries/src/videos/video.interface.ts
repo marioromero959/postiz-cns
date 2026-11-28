@@ -20,10 +20,11 @@ export abstract class VideoAbstract<T> {
     });
   }
 
+  // CNS: puede devolver varias URLs (por ejemplo, los clips de AutoClip)
   abstract process(
     output: 'vertical' | 'horizontal',
     customParams?: T
-  ): Promise<URL>;
+  ): Promise<URL | URL[]>;
 }
 
 export interface VideoParams {

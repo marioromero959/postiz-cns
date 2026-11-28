@@ -1,0 +1,21 @@
+{
+  "name": "cns",
+  "description": "CNS: blanco con borde",
+  "mode": "ass",
+  "font_name": "Noto Sans",
+  "font_size": 58,
+  "primary_color": "#ffffff",
+  "outline_color": "#0f172a",
+  "outline_width": 4,
+  "bold": true,
+  "spacing": 1.5,
+  "margin_bottom": 70,
+  "secondary": {
+    "font_name": "Noto Sans",
+    "font_size": 30,
+    "color": "#ffffff",
+    "outline_color": "#000000",
+    "outline_width": 2,
+    "spacing": 0.8
+  }
+}
