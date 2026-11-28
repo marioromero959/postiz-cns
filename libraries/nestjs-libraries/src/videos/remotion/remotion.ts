@@ -107,8 +107,8 @@ export class Remotion extends VideoAbstract<RemotionParams> {
 
   /** Las fotos de la biblioteca de Postiz se piden por la red interna (más rápido y sin salir a internet). */
   private mediosInternos(fields: Record<string, any>) {
-    const publico = (process.env.FRONTEND_URL || '').replace(//$/, '');
-    const interno = (process.env.REMOTION_MEDIA_BASE || 'http://postiz:5000').replace(//$/, '');
+    const publico = (process.env.FRONTEND_URL || '').replace(/\/$/, '');
+    const interno = (process.env.REMOTION_MEDIA_BASE || 'http://postiz:5000').replace(/\/$/, '');
     const cambiar = (v: any) =>
       typeof v === 'string' && publico && v.startsWith(publico + '/uploads/')
         ? interno + v.slice(publico.length)
