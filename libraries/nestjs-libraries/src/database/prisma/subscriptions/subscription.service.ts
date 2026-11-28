@@ -320,6 +320,11 @@ export class SubscriptionService {
   }
 
   async checkCredits(organization: Organization, checkType = 'ai_images') {
+    // CNS: instalación propia sin Stripe = sin planes pagos, así que no se limitan los créditos
+    if (!process.env.STRIPE_PUBLISHABLE_KEY) {
+      return { credits: 1000 };
+    }
+
     // @ts-ignore
     const type = organization?.subscription?.subscriptionTier || 'FREE';
 

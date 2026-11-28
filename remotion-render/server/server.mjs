@@ -1,0 +1,168 @@
+// Servicio interno de render para Postiz. Escucha solo dentro de la red de Docker (no se publica ningún puerto).
+//   GET  /health                 -> { ok }
+//   GET  /templates              -> plantillas y sus campos (para armar el formulario en Postiz)
+//   POST /render                 -> { id }   body: { template, formato, props }
+//   GET  /render/:id             -> { estado: 'en_cola'|'renderizando'|'listo'|'error', progreso, error? }
+//   GET  /files/:id.mp4          -> el video terminado (se borra a las 3 horas)
+// Todo menos /health y /files pide el header x-render-token (RENDER_TOKEN). Los archivos usan un id aleatorio.
+import http from 'node:http';
+import { randomUUID } from 'node:crypto';
+import { createReadStream, existsSync, mkdirSync, readFileSync, readdirSync, statSync, unlinkSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { renderMedia, selectComposition } from '@remotion/renderer';
+
+const aqui = dirname(fileURLToPath(import.meta.url));
+const SERVE_URL = process.env.BUNDLE_DIR || join(aqui, '..', 'build');
+const SALIDA = process.env.OUTPUT_DIR || '/tmp/renders';
+const TOKEN = process.env.RENDER_TOKEN || '';
+const PUERTO = Number(process.env.PORT || 3000);
+const CONCURRENCIA = Number(process.env.RENDER_CONCURRENCY || 2);
+const MANIFIESTO = JSON.parse(readFileSync(join(aqui, '..', 'src', 'templates', 'manifest.json'), 'utf8'));
+const TRES_HORAS = 3 * 60 * 60 * 1000;
+
+if (!TOKEN) {
+  console.error('Falta RENDER_TOKEN');
+  process.exit(1);
+}
+mkdirSync(SALIDA, { recursive: true });
+
+/** @type {Map<string, {estado: string, progreso: number, error?: string, creado: number}>} */
+const trabajos = new Map();
+const cola = [];
+let ocupado = false;
+
+const json = (res, status, cuerpo) => {
+  res.writeHead(status, { 'Content-Type': 'application/json' });
+  res.end(JSON.stringify(cuerpo));
+};
+
+const leerCuerpo = (req) =>
+  new Promise((resolve, reject) => {
+    let datos = '';
+    req.on('data', (c) => {
+      datos += c;
+      if (datos.length > 1_000_000) reject(new Error('Cuerpo demasiado grande'));
+    });
+    req.on('end', () => {
+      try {
+        resolve(datos ? JSON.parse(datos) : {});
+      } catch {
+        reject(new Error('JSON inválido'));
+      }
+    });
+    req.on('error', reject);
+  });
+
+/** Completa los campos con sus valores por defecto y descarta los que la plantilla no conoce. */
+const armarProps = (plantilla, formato, props) => {
+  const salida = { formato: formato === 'horizontal' ? 'horizontal' : 'vertical' };
+  for (const campo of plantilla.campos) {
+    const v = props?.[campo.nombre];
+    const vacio = v === undefined || v === null || v === '' || (Array.isArray(v) && !v.length);
+    salida[campo.nombre] = vacio ? (campo.defecto ?? (campo.tipo === 'imagenes' ? [] : '')) : v;
+    if (campo.requerido && vacio) throw new Error(`Falta el campo "${campo.etiqueta}"`);
+  }
+  return salida;
+};
+
+const procesarCola = async () => {
+  if (ocupado) return;
+  const siguiente = cola.shift();
+  if (!siguiente) return;
+  ocupado = true;
+  const { id, template, inputProps } = siguiente;
+  const t = trabajos.get(id);
+  t.estado = 'renderizando';
+  const inicio = Date.now();
+  try {
+    const composition = await selectComposition({ serveUrl: SERVE_URL, id: template, inputProps });
+    await renderMedia({
+      composition,
+      serveUrl: SERVE_URL,
+      codec: 'h264',
+      inputProps,
+      outputLocation: join(SALIDA, `${id}.mp4`),
+      concurrency: CONCURRENCIA,
+      jpegQuality: 85,
+      chromiumOptions: { gl: 'swiftshader' },
+      onProgress: ({ progress }) => {
+        t.progreso = Math.round(progress * 100);
+      },
+    });
+    t.estado = 'listo';
+    t.progreso = 100;
+    console.log(`[render] ${id} ${template} listo en ${Math.round((Date.now() - inicio) / 1000)} s`);
+  } catch (err) {
+    t.estado = 'error';
+    t.error = String(err?.message || err).slice(0, 500);
+    console.error(`[render] ${id} error:`, err);
+  } finally {
+    ocupado = false;
+    void procesarCola();
+  }
+};
+
+// Limpieza de videos y trabajos viejos
+setInterval(() => {
+  const ahora = Date.now();
+  for (const f of readdirSync(SALIDA)) {
+    const ruta = join(SALIDA, f);
+    try {
+      if (ahora - statSync(ruta).mtimeMs > TRES_HORAS) unlinkSync(ruta);
+    } catch {}
+  }
+  for (const [id, t] of trabajos) if (ahora - t.creado > TRES_HORAS) trabajos.delete(id);
+}, 10 * 60 * 1000).unref();
+
+const servidor = http.createServer(async (req, res) => {
+  try {
+    const url = new URL(req.url || '/', 'http://localhost');
+    const ruta = url.pathname;
+
+    if (req.method === 'GET' && ruta === '/health') return json(res, 200, { ok: true });
+
+    const archivo = /^\/files\/([0-9a-f-]{36})\.mp4$/.exec(ruta);
+    if (req.method === 'GET' && archivo) {
+      const p = join(SALIDA, `${archivo[1]}.mp4`);
+      if (!existsSync(p)) return json(res, 404, { error: 'No existe' });
+      res.writeHead(200, { 'Content-Type': 'video/mp4', 'Content-Length': statSync(p).size });
+      return createReadStream(p).pipe(res);
+    }
+
+    if (req.headers['x-render-token'] !== TOKEN) return json(res, 401, { error: 'No autorizado' });
+
+    if (req.method === 'GET' && ruta === '/templates') return json(res, 200, { templates: MANIFIESTO });
+
+    if (req.method === 'POST' && ruta === '/render') {
+      const body = await leerCuerpo(req);
+      const plantilla = MANIFIESTO.find((m) => m.id === body.template);
+      if (!plantilla) return json(res, 400, { error: `No existe la plantilla "${body.template}"` });
+      let inputProps;
+      try {
+        inputProps = armarProps(plantilla, body.formato, body.props || {});
+      } catch (e) {
+        return json(res, 400, { error: e.message });
+      }
+      if (cola.length >= 10) return json(res, 429, { error: 'Hay muchos videos en cola, probá en unos minutos' });
+      const id = randomUUID();
+      trabajos.set(id, { estado: 'en_cola', progreso: 0, creado: Date.now() });
+      cola.push({ id, template: plantilla.id, inputProps });
+      void procesarCola();
+      return json(res, 202, { id });
+    }
+
+    const estado = /^\/render\/([0-9a-f-]{36})$/.exec(ruta);
+    if (req.method === 'GET' && estado) {
+      const t = trabajos.get(estado[1]);
+      if (!t) return json(res, 404, { error: 'No existe' });
+      return json(res, 200, { estado: t.estado, progreso: t.progreso, error: t.error });
+    }
+
+    return json(res, 404, { error: 'No existe' });
+  } catch (err) {
+    return json(res, 500, { error: String(err?.message || err) });
+  }
+});
+
+servidor.listen(PUERTO, () => console.log(`remotion-render escuchando en :${PUERTO} (bundle ${SERVE_URL})`));
