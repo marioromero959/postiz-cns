@@ -348,17 +348,18 @@ export const MediaBox: FC<{
         title: '',
         top: 10,
         children: (
-          <div className="w-full h-full p-[50px]">
+          // CNS: la vista previa entra en la pantalla, se ve entera y el video tiene controles
+          <div className="w-full flex justify-center items-center p-[20px]">
             {hasExtension(media.path, 'mp4') ? (
-              <VideoFrame
-                autoplay={true}
-                url={mediaDirectory.set(media.path)}
+              <video
+                src={mediaDirectory.set(media.path)}
+                controls
+                autoPlay
+                className="max-h-[75vh] max-w-full rounded-[8px] object-contain bg-black"
               />
             ) : (
               <img
-                width="100%"
-                height="100%"
-                className="w-full h-full max-h-[100%] max-w-[100%] object-cover"
+                className="max-h-[75vh] max-w-full rounded-[8px] object-contain"
                 src={mediaDirectory.set(media.path)}
                 alt="media"
               />

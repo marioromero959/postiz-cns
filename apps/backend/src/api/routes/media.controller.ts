@@ -40,6 +40,37 @@ export class MediaController {
     return this._mediaService.deleteMedia(org.id, id);
   }
 
+  // CNS: herramientas de video en segundo plano (la Biblioteca no espera con la pantalla abierta)
+  @Post('/generate-video/start')
+  startGenerateVideo(
+    @GetOrgFromRequest() org: Organization,
+    @Body() body: VideoDto
+  ) {
+    return this._mediaService.startGenerateVideo(org, body);
+  }
+
+  @Get('/generate-video/job/:jobId')
+  generateVideoJob(
+    @GetOrgFromRequest() org: Organization,
+    @Param('jobId') jobId: string
+  ) {
+    return this._mediaService.getGenerateVideoStatus(org, jobId);
+  }
+
+  // CNS: editar nombre y descripción de un medio
+  @Post('/:id/editar')
+  editMedia(
+    @GetOrgFromRequest() org: Organization,
+    @Param('id') id: string,
+    @Body('originalName') originalName?: string,
+    @Body('alt') alt?: string
+  ) {
+    return this._mediaService.editMedia(org.id, id, {
+      originalName: typeof originalName === 'string' ? originalName : undefined,
+      alt: typeof alt === 'string' ? alt : undefined,
+    });
+  }
+
   @Post('/generate-video')
   generateVideo(
     @GetOrgFromRequest() org: Organization,

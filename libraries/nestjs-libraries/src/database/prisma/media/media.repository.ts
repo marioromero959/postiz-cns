@@ -96,6 +96,18 @@ export class MediaRepository {
     });
   }
 
+  // CNS: editar el nombre y la descripción desde la Biblioteca
+  editMedia(org: string, id: string, data: { originalName?: string; alt?: string }) {
+    return this._media.model.media.update({
+      where: { id, organizationId: org },
+      data: {
+        ...(data.originalName !== undefined ? { originalName: data.originalName.slice(0, 200) } : {}),
+        ...(data.alt !== undefined ? { alt: data.alt.slice(0, 1000) } : {}),
+      },
+      select: { id: true, name: true, originalName: true, alt: true, path: true },
+    });
+  }
+
   saveMediaInformation(org: string, data: SaveMediaInformationDto) {
     return this._media.model.media.update({
       where: {
@@ -160,6 +172,8 @@ export class MediaRepository {
         thumbnail: true,
         alt: true,
         thumbnailTimestamp: true,
+        createdAt: true,
+        fileSize: true,
       },
       skip: pageNum * 18,
       take: 18,

@@ -4,7 +4,7 @@ import type { VideoDto } from '@gitroom/nestjs-libraries/dtos/videos/video.dto';
 
 // Generating a video consumes a credit, so a failed attempt is never retried
 const { generateVideo } = proxyActivities<VideoActivity>({
-  startToCloseTimeout: '40 minute',
+  startToCloseTimeout: '90 minute', // CNS: AutoClip (videos de ~5 min tardan ~10 min)
   taskQueue: 'main',
   retry: {
     maximumAttempts: 1,

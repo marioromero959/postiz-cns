@@ -509,6 +509,10 @@ export class MediaService {
     return video;
   }
 
+  editMedia(org: string, id: string, data: { originalName?: string; alt?: string }) {
+    return this._mediaRepository.editMedia(org, id, data);
+  }
+
   async generateVideo(org: Organization, body: VideoDto) {
     try {
       const video = await this.validateVideoRequest(org, body);
