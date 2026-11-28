@@ -458,8 +458,8 @@ export class MediaService {
     );
   }
 
-  getMedia(org: string, page: number, search?: string) {
-    return this._mediaRepository.getMedia(org, page, search);
+  getMedia(org: string, page: number, search?: string, cliente?: string) {
+    return this._mediaRepository.getMedia(org, page, search, cliente);
   }
 
   saveMediaInformation(org: string, data: SaveMediaInformationDto) {
@@ -509,7 +509,7 @@ export class MediaService {
     return video;
   }
 
-  editMedia(org: string, id: string, data: { originalName?: string; alt?: string }) {
+  editMedia(org: string, id: string, data: { originalName?: string; alt?: string; customerId?: string | null }) {
     return this._mediaRepository.editMedia(org, id, data);
   }
 

@@ -1,6 +1,7 @@
 import React from 'react';
 import {
   AbsoluteFill,
+  Img,
   interpolate,
   spring,
   staticFile,
@@ -24,13 +25,30 @@ export const fuentesCss = `
 @font-face{font-family:'Manrope';src:url(${staticFile('manrope.woff2')}) format('woff2');font-weight:200 800;}
 `;
 
-export const colores = (tema: string | undefined, acento: string | undefined) => {
+const HEX = /^#[0-9a-fA-F]{6}$/;
+
+/** Marca del cliente (la manda Postiz desde el kit de marca). */
+export type Marca = {
+  colorFondo?: string;
+  colorTexto?: string;
+  colorAcento?: string;
+  logo?: string;
+  nombre?: string;
+};
+
+export const colores = (tema: string | undefined, acento: string | undefined, marca?: Marca) => {
   const oscuro = tema === 'oscuro';
+  const fondo = HEX.test(marca?.colorFondo || '') ? marca!.colorFondo! : oscuro ? '#0f172a' : '#f7f9fc';
+  const texto = HEX.test(marca?.colorTexto || '') ? marca!.colorTexto! : oscuro ? '#f7f9fc' : '#0f172a';
   return {
-    fondo: oscuro ? '#0f172a' : '#f7f9fc',
-    texto: oscuro ? '#f7f9fc' : '#0f172a',
-    suave: oscuro ? '#94a3b8' : '#64748b',
-    acento: /^#[0-9a-fA-F]{6}$/.test(acento || '') ? (acento as string) : '#0e82ec',
+    fondo,
+    texto,
+    suave: texto + 'b3',
+    acento: HEX.test(marca?.colorAcento || '')
+      ? marca!.colorAcento!
+      : HEX.test(acento || '')
+        ? (acento as string)
+        : '#0e82ec',
   };
 };
 
@@ -90,19 +108,25 @@ export const lineas = (valor: unknown, maximo: number): string[] => {
   return lista.map((l) => l.trim()).filter(Boolean).slice(0, maximo);
 };
 
-export const Cierre: React.FC<{ cierre: string; web: string; color: ReturnType<typeof colores> }> = ({
+export const Cierre: React.FC<{ cierre: string; web: string; color: ReturnType<typeof colores>; logo?: string }> = ({
   cierre,
   web,
   color,
+  logo,
 }) => {
   const vertical = useVertical();
   const a = useEntrada(0, 14);
   const b = useEntrada(12);
   return (
     <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', textAlign: 'center', gap: 50 }}>
-      <img
-        src={staticFile('cnslogo.png')}
-        style={{ width: vertical ? 300 : 240, transform: `scale(${a}) rotate(${(1 - a) * -90}deg)` }}
+      <Img
+        src={logo || staticFile('cnslogo.png')}
+        style={{
+          width: vertical ? 300 : 240,
+          maxHeight: vertical ? 300 : 240,
+          objectFit: 'contain',
+          transform: `scale(${a}) rotate(${(1 - a) * -90}deg)`,
+        }}
       />
       {cierre && (
         <div

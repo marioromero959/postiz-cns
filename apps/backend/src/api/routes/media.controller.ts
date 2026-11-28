@@ -63,11 +63,14 @@ export class MediaController {
     @GetOrgFromRequest() org: Organization,
     @Param('id') id: string,
     @Body('originalName') originalName?: string,
-    @Body('alt') alt?: string
+    @Body('alt') alt?: string,
+    @Body('customerId') customerId?: string | null
   ) {
     return this._mediaService.editMedia(org.id, id, {
       originalName: typeof originalName === 'string' ? originalName : undefined,
       alt: typeof alt === 'string' ? alt : undefined,
+      // "" o null = sin cliente
+      customerId: customerId === undefined ? undefined : customerId || null,
     });
   }
 
@@ -221,9 +224,10 @@ export class MediaController {
   getMedia(
     @GetOrgFromRequest() org: Organization,
     @Query('page') page: number,
-    @Query('search') search?: string
+    @Query('search') search?: string,
+    @Query('cliente') cliente?: string
   ) {
-    return this._mediaService.getMedia(org.id, page, search);
+    return this._mediaService.getMedia(org.id, page, search, cliente);
   }
 
   @Get('/video-options')

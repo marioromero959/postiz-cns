@@ -57,6 +57,14 @@ const leerCuerpo = (req) =>
 /** Completa los campos con sus valores por defecto y descarta los que la plantilla no conoce. */
 const armarProps = (plantilla, formato, props) => {
   const salida = { formato: formato === 'horizontal' ? 'horizontal' : 'vertical' };
+  // Marca del cliente (colores, logo, nombre), si viene
+  const m = props?.marca;
+  if (m && typeof m === 'object') {
+    salida.marca = {};
+    for (const k of ['colorFondo', 'colorTexto', 'colorAcento', 'logo', 'nombre']) {
+      if (typeof m[k] === 'string' && m[k].length < 600) salida.marca[k] = m[k];
+    }
+  }
   for (const campo of plantilla.campos) {
     const v = props?.[campo.nombre];
     const vacio = v === undefined || v === null || v === '' || (Array.isArray(v) && !v.length);

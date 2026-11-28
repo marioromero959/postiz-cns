@@ -50,6 +50,7 @@ interface Opciones {
   plataforma?: string;
   maximo?: number | string;
   instruccion?: string;
+  cliente?: string | null;
 }
 
 interface Trabajo {
@@ -296,6 +297,10 @@ export class CnsAutomaticoController {
         archivo,
         `${t.nombre} (${sufijo}${videos.length > 1 ? ` ${i + 1}` : ''})`
       );
+      if (t.opciones.cliente) {
+        // mismo cliente que el video de origen (biblioteca por cliente)
+        await this._mediaService.editMedia(org.id, media.id, { customerId: t.opciones.cliente });
+      }
       t.medios.push({ id: media.id, path: media.path });
     }
     if (t.tipo === 'automatico') {

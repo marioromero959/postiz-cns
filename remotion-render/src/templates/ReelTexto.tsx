@@ -9,6 +9,7 @@ import {
   TAMANOS,
   TITULO,
   colores,
+  Marca,
   durFrase,
   fuentesCss,
   lineas,
@@ -25,6 +26,7 @@ export type ReelTextoProps = {
   web: string;
   tema: string;
   acento: string;
+  marca?: Marca;
 };
 
 const DUR_GANCHO = 75;
@@ -56,11 +58,12 @@ export const calcularReelTexto: CalculateMetadataFunction<ReelTextoProps> = ({ p
   };
 };
 
-const Frase: React.FC<{ texto: string; n?: number; gancho?: boolean; color: ReturnType<typeof colores> }> = ({
+const Frase: React.FC<{ texto: string; n?: number; gancho?: boolean; color: ReturnType<typeof colores>; nombre?: string }> = ({
   texto,
   n,
   gancho,
   color,
+  nombre,
 }) => {
   const vertical = useVertical();
   const a = useEntrada(0);
@@ -87,7 +90,7 @@ const Frase: React.FC<{ texto: string; n?: number; gancho?: boolean; color: Retu
       <div style={{ height: 14, width: `${linea * (vertical ? 45 : 25)}%`, background: color.acento, borderRadius: 8 }} />
       {gancho && (
         <div style={{ fontFamily: CUERPO, fontWeight: 600, fontSize: vertical ? 40 : 34, color: color.suave, opacity: linea }}>
-          Código Norte Soluciones
+          {nombre || 'Código Norte Soluciones'}
         </div>
       )}
     </div>
@@ -95,7 +98,7 @@ const Frase: React.FC<{ texto: string; n?: number; gancho?: boolean; color: Retu
 };
 
 export const ReelTexto: React.FC<ReelTextoProps> = (props) => {
-  const color = colores(props.tema, props.acento);
+  const color = colores(props.tema, props.acento, props.marca);
   const lista = escenas(props);
   return (
     <AbsoluteFill style={{ background: color.fondo }}>
@@ -104,9 +107,9 @@ export const ReelTexto: React.FC<ReelTextoProps> = (props) => {
         <Sequence key={i} from={e.desde} durationInFrames={e.dur}>
           <Escena dur={e.dur} ultima={e.tipo === 'cierre'}>
             {e.tipo === 'cierre' ? (
-              <Cierre cierre={e.texto} web={props.web} color={color} />
+              <Cierre cierre={e.texto} web={props.web} color={color} logo={props.marca?.logo} />
             ) : (
-              <Frase texto={e.texto} n={e.n} gancho={e.tipo === 'gancho'} color={color} />
+              <Frase texto={e.texto} n={e.n} gancho={e.tipo === 'gancho'} color={color} nombre={props.marca?.nombre} />
             )}
           </Escena>
         </Sequence>

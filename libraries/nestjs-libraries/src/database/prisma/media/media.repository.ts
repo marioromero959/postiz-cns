@@ -97,14 +97,15 @@ export class MediaRepository {
   }
 
   // CNS: editar el nombre y la descripción desde la Biblioteca
-  editMedia(org: string, id: string, data: { originalName?: string; alt?: string }) {
+  editMedia(org: string, id: string, data: { originalName?: string; alt?: string; customerId?: string | null }) {
     return this._media.model.media.update({
       where: { id, organizationId: org },
       data: {
         ...(data.originalName !== undefined ? { originalName: data.originalName.slice(0, 200) } : {}),
         ...(data.alt !== undefined ? { alt: data.alt.slice(0, 1000) } : {}),
+        ...(data.customerId !== undefined ? { customerId: data.customerId } : {}),
       },
-      select: { id: true, name: true, originalName: true, alt: true, path: true },
+      select: { id: true, name: true, originalName: true, alt: true, path: true, customerId: true },
     });
   }
 
@@ -131,7 +132,7 @@ export class MediaRepository {
     });
   }
 
-  async getMedia(org: string, page: number, search?: string) {
+  async getMedia(org: string, page: number, search?: string, cliente?: string) {
     const pageNum = (page || 1) - 1;
     const trimmedSearch = search?.trim();
     const searchFilter = trimmedSearch
@@ -142,6 +143,11 @@ export class MediaRepository {
           },
         }
       : {};
+    // CNS: biblioteca por cliente ("sin-cliente" = los que no tienen cliente)
+    const clienteFilter =
+      !cliente || cliente === 'todos'
+        ? {}
+        : { customerId: cliente === 'sin-cliente' ? null : cliente };
     const query = {
       where: {
         organization: {
@@ -150,6 +156,7 @@ export class MediaRepository {
         deletedAt: null,
         status: { not: 'processing' },
         ...searchFilter,
+        ...clienteFilter,
       },
     };
     const pages = Math.ceil((await this._media.model.media.count(query)) / 18);
@@ -160,6 +167,7 @@ export class MediaRepository {
         // still being normalized: it shows up once the workflow releases it
         status: { not: 'processing' },
         ...searchFilter,
+        ...clienteFilter,
       },
       orderBy: {
         createdAt: 'desc',
@@ -174,6 +182,7 @@ export class MediaRepository {
         thumbnailTimestamp: true,
         createdAt: true,
         fileSize: true,
+        customerId: true,
       },
       skip: pageNum * 18,
       take: 18,

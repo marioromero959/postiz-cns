@@ -16,6 +16,7 @@ import {
   TAMANOS,
   TITULO,
   colores,
+  Marca,
   fuentesCss,
   lineas,
   tamanoTitulo,
@@ -31,6 +32,7 @@ export type FotosConTextoProps = {
   cierre: string;
   web: string;
   acento: string;
+  marca?: Marca;
 };
 
 const DUR_TITULO = 60;
@@ -97,13 +99,13 @@ const Foto: React.FC<{ url: string; texto?: string; indice: number; acento: stri
   );
 };
 
-const Titulo: React.FC<{ texto: string; color: ReturnType<typeof colores> }> = ({ texto, color }) => {
+const Titulo: React.FC<{ texto: string; color: ReturnType<typeof colores>; nombre?: string }> = ({ texto, color, nombre }) => {
   const vertical = useVertical();
   const a = useEntrada(0);
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 30 }}>
       <div style={{ fontFamily: CUERPO, fontWeight: 700, fontSize: vertical ? 40 : 34, color: color.acento, opacity: a }}>
-        CÓDIGO NORTE SOLUCIONES
+        {(nombre || 'Código Norte Soluciones').toUpperCase()}
       </div>
       <div
         style={{
@@ -122,7 +124,7 @@ const Titulo: React.FC<{ texto: string; color: ReturnType<typeof colores> }> = (
 };
 
 export const FotosConTexto: React.FC<FotosConTextoProps> = (props) => {
-  const color = colores('claro', props.acento);
+  const color = colores('claro', props.acento, props.marca);
   const fotos = urlsFotos(props.fotos);
   const textos = lineas(props.textos, 6);
   const inicioCierre = DUR_TITULO - SOLAPE + Math.max(1, fotos.length) * (DUR_FOTO - SOLAPE);
@@ -131,7 +133,7 @@ export const FotosConTexto: React.FC<FotosConTextoProps> = (props) => {
       <style>{fuentesCss}</style>
       <Sequence durationInFrames={DUR_TITULO}>
         <Escena dur={DUR_TITULO}>
-          <Titulo texto={props.titulo || ''} color={color} />
+          <Titulo texto={props.titulo || ''} color={color} nombre={props.marca?.nombre} />
         </Escena>
       </Sequence>
       {fotos.map((url, i) => (
@@ -141,7 +143,7 @@ export const FotosConTexto: React.FC<FotosConTextoProps> = (props) => {
       ))}
       <Sequence from={inicioCierre} durationInFrames={DUR_CIERRE}>
         <Escena dur={DUR_CIERRE} ultima>
-          <Cierre cierre={props.cierre} web={props.web} color={color} />
+          <Cierre cierre={props.cierre} web={props.web} color={color} logo={props.marca?.logo} />
         </Escena>
       </Sequence>
     </AbsoluteFill>

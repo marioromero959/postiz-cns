@@ -231,10 +231,14 @@ model Media {
   agencies           SocialMediaAgency[]
   userPicture        User[]
   oauthApps          OAuthApp[]
+  // CNS: cliente al que pertenece (biblioteca por cliente)
+  customerId         String?
+  customer           Customer?           @relation(fields: [customerId], references: [id])
 
   @@index([name])
   @@index([organizationId])
   @@index([type])
+  @@index([customerId])
 }
 
 model SocialMediaAgency {
@@ -359,8 +363,70 @@ model Customer {
   deletedAt    DateTime?
   organization Organization  @relation(fields: [orgId], references: [id])
   integrations Integration[]
+  // CNS
+  media        Media[]
+  cnsMarca     CnsMarca?
+  cnsNotas     CnsNota[]
+  cnsPiezas    CnsPieza[]
 
   @@unique([orgId, name, deletedAt])
+}
+
+// CNS: kit de marca de cada cliente (lo usan las plantillas de Remotion)
+model CnsMarca {
+  id          String   @id @default(uuid())
+  customerId  String   @unique
+  customer    Customer @relation(fields: [customerId], references: [id])
+  colorFondo  String   @default("#0f172a")
+  colorTexto  String   @default("#ffffff")
+  colorAcento String   @default("#0e82ec")
+  logoPath    String?
+  web         String?
+  tono        String?
+  updatedAt   DateTime @updatedAt
+}
+
+// CNS: cerebro de contenido (método general si customerId es null, o ficha/material de un cliente)
+model CnsNota {
+  id         String    @id @default(uuid())
+  orgId      String
+  customerId String?
+  customer   Customer? @relation(fields: [customerId], references: [id])
+  titulo     String
+  tipo       String    @default("metodo")
+  contenido  String
+  usarEnIa   Boolean   @default(true)
+  orden      Int       @default(0)
+  createdAt  DateTime  @default(now())
+  updatedAt  DateTime  @updatedAt
+
+  @@index([orgId])
+  @@index([customerId])
+}
+
+// CNS: cada pieza de un plan de contenido (generada con Remotion o para grabar)
+model CnsPieza {
+  id         String   @id @default(uuid())
+  orgId      String
+  customerId String
+  customer   Customer @relation(fields: [customerId], references: [id])
+  plan       String?
+  fecha      DateTime
+  formato    String
+  estado     String   @default("pendiente")
+  titulo     String
+  objetivo   String?
+  guion      String
+  leyenda    String
+  datos      String?
+  redes      String   @default("[]")
+  grupos     String   @default("[]")
+  mediaPath  String?
+  error      String?
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  @@index([orgId, customerId])
 }
 
 model Integration {

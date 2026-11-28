@@ -17,6 +17,24 @@ interface Medio {
   thumbnail?: string | null;
   path: string;
   createdAt?: string;
+  customerId?: string | null;
+}
+
+interface Marca {
+  colorFondo: string;
+  colorTexto: string;
+  colorAcento: string;
+  logoPath?: string | null;
+  web?: string | null;
+  tono?: string | null;
+}
+
+interface Cliente {
+  id: string;
+  nombre: string;
+  marca?: Marca | null;
+  medios: number;
+  redes: number;
 }
 
 interface Cuenta {
@@ -63,6 +81,8 @@ interface AlSubir {
 
 const CLAVE_TRABAJOS = 'cns-biblioteca-trabajos-v2';
 const CLAVE_AL_SUBIR = 'cns-biblioteca-al-subir';
+const CLAVE_CLIENTE = 'cns-biblioteca-cliente';
+const esIdCliente = (c: string) => !!c && c !== 'todos' && c !== 'sin-cliente';
 
 const leer = <T,>(clave: string, defecto: T): T => {
   try {
@@ -171,13 +191,15 @@ const Vista: FC<{ medio: Medio }> = ({ medio }) => (
   </div>
 );
 
-const Editar: FC<{ medio: Medio; onGuardar: (n: string, a: string) => Promise<void>; cerrar: () => void }> = ({
-  medio,
-  onGuardar,
-  cerrar,
-}) => {
+const Editar: FC<{
+  medio: Medio;
+  clientes: Cliente[];
+  onGuardar: (n: string, a: string, cliente: string) => Promise<void>;
+  cerrar: () => void;
+}> = ({ medio, clientes, onGuardar, cerrar }) => {
   const [nombre, setNombre] = useState(nombreDe(medio));
   const [alt, setAlt] = useState(medio.alt || '');
+  const [cliente, setCliente] = useState(medio.customerId || '');
   const [guardando, setGuardando] = useState(false);
   return (
     <div className="flex flex-col gap-[14px] min-w-[min(480px,80vw)]">
@@ -189,6 +211,17 @@ const Editar: FC<{ medio: Medio; onGuardar: (n: string, a: string) => Promise<vo
         <span className="text-[14px]">Descripción (texto alternativo)</span>
         <textarea className={campo} rows={3} value={alt} onChange={(e) => setAlt(e.target.value)} />
       </label>
+      <label className="flex flex-col gap-[6px]">
+        <span className="text-[14px]">Cliente</span>
+        <select className={campo} value={cliente} onChange={(e) => setCliente(e.target.value)}>
+          <option value="">Sin cliente</option>
+          {clientes.map((c) => (
+            <option key={c.id} value={c.id}>
+              {c.nombre}
+            </option>
+          ))}
+        </select>
+      </label>
       <div className="flex justify-end gap-[8px]">
         <button className={boton} onClick={cerrar}>
           Cancelar
@@ -198,12 +231,141 @@ const Editar: FC<{ medio: Medio; onGuardar: (n: string, a: string) => Promise<vo
           disabled={guardando}
           onClick={async () => {
             setGuardando(true);
-            await onGuardar(nombre.trim(), alt.trim());
+            await onGuardar(nombre.trim(), alt.trim(), cliente);
             setGuardando(false);
             cerrar();
           }}
         >
           Guardar
+        </button>
+      </div>
+    </div>
+  );
+};
+
+/** Kit de marca de un cliente: lo usan los videos de Remotion y la IA. */
+const KitMarca: FC<{
+  cliente: Cliente;
+  onGuardar: (m: Partial<Marca>) => Promise<void>;
+  cerrar: () => void;
+}> = ({ cliente, onGuardar, cerrar }) => {
+  const fetch = useFetch();
+  const m = cliente.marca;
+  const [colorFondo, setColorFondo] = useState(m?.colorFondo || '#0f172a');
+  const [colorTexto, setColorTexto] = useState(m?.colorTexto || '#ffffff');
+  const [colorAcento, setColorAcento] = useState(m?.colorAcento || '#0e82ec');
+  const [logoPath, setLogoPath] = useState(m?.logoPath || '');
+  const [web, setWeb] = useState(m?.web || '');
+  const [tono, setTono] = useState(m?.tono || '');
+  const [guardando, setGuardando] = useState(false);
+  const { data } = useSWR<{ results: Medio[] }>(`kit-${cliente.id}`, async () =>
+    (await fetch(`/media?page=1&cliente=${cliente.id}`)).json()
+  );
+  const imagenes = (data?.results || []).filter((x) => !esVideo(x.path));
+  return (
+    <div className="flex flex-col gap-[14px] w-[min(640px,86vw)]">
+      <div className="text-[13px] opacity-70">
+        Con esto se arman los videos automáticos de {cliente.nombre} y la IA escribe con su tono.
+      </div>
+      <div className="flex gap-[14px] flex-wrap">
+        {[
+          ['Fondo', colorFondo, setColorFondo],
+          ['Texto', colorTexto, setColorTexto],
+          ['Acento', colorAcento, setColorAcento],
+        ].map(([n, v, s]: any) => (
+          <label key={n} className="flex flex-col gap-[6px] items-start">
+            <span className="text-[14px]">{n}</span>
+            <div className="flex items-center gap-[8px]">
+              <input type="color" value={v} onChange={(e) => s(e.target.value)} className="h-[38px] w-[54px] bg-transparent" />
+              <span className="text-[12px] opacity-70">{v}</span>
+            </div>
+          </label>
+        ))}
+        <div
+          className="flex-1 min-w-[160px] rounded-[10px] flex flex-col items-center justify-center gap-[6px] p-[10px]"
+          style={{ background: colorFondo }}
+        >
+          {logoPath && <img src={logoPath} alt="" className="max-h-[40px] max-w-[120px] object-contain" />}
+          <span style={{ color: colorTexto, fontWeight: 800 }}>{cliente.nombre}</span>
+          <span className="text-[12px] px-[10px] py-[2px] rounded-full text-white" style={{ background: colorAcento }}>
+            {web || 'tu web o usuario'}
+          </span>
+        </div>
+      </div>
+      <div className="flex flex-col gap-[6px]">
+        <span className="text-[14px]">Logo (elegilo de las imágenes de {cliente.nombre})</span>
+        {imagenes.length ? (
+          <div className="flex gap-[8px] flex-wrap max-h-[150px] overflow-y-auto">
+            {imagenes.map((i) => (
+              <button
+                key={i.id}
+                type="button"
+                onClick={() => setLogoPath(i.path)}
+                className={`w-[64px] h-[64px] rounded-[8px] border-2 bg-white p-[4px] ${
+                  logoPath === i.path ? 'border-[#0E82EC]' : 'border-newTableBorder'
+                }`}
+              >
+                <img src={i.path} alt="" className="w-full h-full object-contain" />
+              </button>
+            ))}
+          </div>
+        ) : (
+          <span className="text-[12px] opacity-70">Subí el logo a la biblioteca de este cliente y aparece acá.</span>
+        )}
+      </div>
+      <label className="flex flex-col gap-[6px]">
+        <span className="text-[14px]">Web o usuario (aparece al final de los videos)</span>
+        <input className={campo} value={web} onChange={(e) => setWeb(e.target.value)} placeholder="lamorochacafe.com o @lamorocha" />
+      </label>
+      <label className="flex flex-col gap-[6px]">
+        <span className="text-[14px]">Tono de voz (cómo habla la marca)</span>
+        <textarea
+          className={campo}
+          rows={3}
+          value={tono}
+          onChange={(e) => setTono(e.target.value)}
+          placeholder="Ej: cercano, porteño, con humor; sin tecnicismos; tutea"
+        />
+      </label>
+      <div className="flex justify-end gap-[8px]">
+        <button className={boton} onClick={cerrar}>
+          Cancelar
+        </button>
+        <button
+          className={botonPrincipal}
+          disabled={guardando}
+          onClick={async () => {
+            setGuardando(true);
+            await onGuardar({ colorFondo, colorTexto, colorAcento, logoPath: logoPath || null, web, tono });
+            setGuardando(false);
+            cerrar();
+          }}
+        >
+          Guardar
+        </button>
+      </div>
+    </div>
+  );
+};
+
+const NuevoCliente: FC<{ onCrear: (n: string) => Promise<void>; cerrar: () => void }> = ({ onCrear, cerrar }) => {
+  const [nombre, setNombre] = useState('');
+  return (
+    <div className="flex flex-col gap-[14px] w-[min(420px,80vw)]">
+      <input className={campo} autoFocus placeholder="Nombre del cliente" value={nombre} onChange={(e) => setNombre(e.target.value)} />
+      <div className="flex justify-end gap-[8px]">
+        <button className={boton} onClick={cerrar}>
+          Cancelar
+        </button>
+        <button
+          className={botonPrincipal}
+          disabled={!nombre.trim()}
+          onClick={async () => {
+            await onCrear(nombre.trim());
+            cerrar();
+          }}
+        >
+          Crear
         </button>
       </div>
     </div>
@@ -511,6 +673,7 @@ export const BibliotecaComponent: FC = () => {
   const [busquedaActiva, setBusquedaActiva] = useState('');
   const [subiendo, setSubiendo] = useState(false);
   const [alSubir, setAlSubir] = useState<AlSubir>({ modo: 'nada', cuenta: '' });
+  const [cliente, setCliente] = useState('todos');
   const [ids, setIds] = useState<string[]>([]);
   const [estados, setEstados] = useState<Record<string, EstadoTrabajo>>({});
   const archivo = useRef<HTMLInputElement>(null);
@@ -518,17 +681,30 @@ export const BibliotecaComponent: FC = () => {
   useEffect(() => {
     setAlSubir(leer(CLAVE_AL_SUBIR, { modo: 'nada', cuenta: '' } as AlSubir));
     setIds(leer(CLAVE_TRABAJOS, [] as string[]));
+    setCliente(leer(CLAVE_CLIENTE, 'todos'));
   }, []);
+
+  const elegirCliente = (c: string) => {
+    setCliente(c);
+    setPage(1);
+    guardar(CLAVE_CLIENTE, c);
+  };
 
   const cargar = useCallback(async () => {
     const q = new URLSearchParams({ page: String(page) });
     if (busquedaActiva) q.set('search', busquedaActiva);
+    q.set('cliente', cliente);
     return (await fetch(`/media?${q.toString()}`)).json();
-  }, [page, busquedaActiva]);
+  }, [page, busquedaActiva, cliente]);
   const { data, isLoading, mutate } = useSWR<{ pages: number; results: Medio[] }>(
-    `biblioteca-${page}-${busquedaActiva}`,
+    `biblioteca-${page}-${busquedaActiva}-${cliente}`,
     cargar
   );
+  const { data: datosClientes, mutate: recargarClientes } = useSWR<Cliente[]>('cns-clientes', async () =>
+    (await fetch('/cns/clientes')).json()
+  );
+  const clientes = Array.isArray(datosClientes) ? datosClientes : [];
+  const clienteActual = clientes.find((c) => c.id === cliente);
   const { data: datosCuentas } = useSWR<{ cuentas: Cuenta[] }>('cns-cuentas', async () =>
     (await fetch('/cns/cuentas')).json()
   );
@@ -547,7 +723,12 @@ export const BibliotecaComponent: FC = () => {
     async (tipo: Tipo, medio: Medio, opciones: any) => {
       const r = await fetch('/cns/trabajos', {
         method: 'POST',
-        body: JSON.stringify({ tipo, video: medio.path, nombre: nombreDe(medio), opciones }),
+        body: JSON.stringify({
+          tipo,
+          video: medio.path,
+          nombre: nombreDe(medio),
+          opciones: { ...opciones, cliente: medio.customerId || (esIdCliente(cliente) ? cliente : null) },
+        }),
       });
       const j = await r.json().catch(() => ({}));
       if (!r.ok || !j?.id) {
@@ -617,6 +798,11 @@ export const BibliotecaComponent: FC = () => {
           toaster.show(`No se pudo subir "${f.name}"`, 'warning');
           continue;
         }
+        if (esIdCliente(cliente)) {
+          // lo subido queda en el cliente elegido
+          await fetch(`/media/${medio.id}/editar`, { method: 'POST', body: JSON.stringify({ customerId: cliente }) });
+          medio.customerId = cliente;
+        }
         if (esVideo(medio.path) && alSubir.modo === 'clips') {
           await empezar('clips', medio, { idioma: 'es', plataforma: 'instagram_reels', maximo: 3 });
         }
@@ -629,7 +815,7 @@ export const BibliotecaComponent: FC = () => {
       setPage(1);
       mutate();
     },
-    [alSubir, empezar]
+    [alSubir, empezar, cliente]
   );
 
   const eliminar = useCallback(async (m: Medio) => {
@@ -650,9 +836,13 @@ export const BibliotecaComponent: FC = () => {
       children: (close: () => void) => (
         <Editar
           medio={m}
+          clientes={clientes}
           cerrar={close}
-          onGuardar={async (originalName, alt) => {
-            const r = await fetch(`/media/${m.id}/editar`, { method: 'POST', body: JSON.stringify({ originalName, alt }) });
+          onGuardar={async (originalName, alt, customerId) => {
+            const r = await fetch(`/media/${m.id}/editar`, {
+              method: 'POST',
+              body: JSON.stringify({ originalName, alt, customerId: customerId || null }),
+            });
             toaster.show(r.ok ? 'Guardado' : 'No se pudo guardar', r.ok ? 'success' : 'warning');
             mutate();
           }}
@@ -705,6 +895,38 @@ export const BibliotecaComponent: FC = () => {
       ),
     });
 
+  const abrirKit = (c: Cliente) =>
+    modals.openModal({
+      title: `Kit de marca · ${c.nombre}`,
+      children: (close: () => void) => (
+        <KitMarca
+          cliente={c}
+          cerrar={close}
+          onGuardar={async (marca) => {
+            const r = await fetch(`/cns/clientes/${c.id}/marca`, { method: 'PUT', body: JSON.stringify(marca) });
+            toaster.show(r.ok ? 'Marca guardada' : 'No se pudo guardar', r.ok ? 'success' : 'warning');
+            recargarClientes();
+          }}
+        />
+      ),
+    });
+
+  const abrirNuevoCliente = () =>
+    modals.openModal({
+      title: 'Nuevo cliente',
+      children: (close: () => void) => (
+        <NuevoCliente
+          cerrar={close}
+          onCrear={async (nombre) => {
+            const r = await fetch('/cns/clientes', { method: 'POST', body: JSON.stringify({ nombre }) });
+            const j = await r.json().catch(() => ({}));
+            await recargarClientes();
+            if (j?.id) elegirCliente(j.id);
+          }}
+        />
+      ),
+    });
+
   const medios = data?.results || [];
   const enCurso = useMemo(() => ids.filter((id) => estados[id]).map((id) => [id, estados[id]] as const), [ids, estados]);
 
@@ -742,6 +964,41 @@ export const BibliotecaComponent: FC = () => {
             {subiendo ? 'Subiendo...' : '+ Subir'}
           </button>
         </div>
+      </div>
+
+      <div className="flex flex-wrap items-center gap-[8px]">
+        {[
+          { id: 'todos', nombre: 'Todos' },
+          ...clientes.map((c) => ({ id: c.id, nombre: `${c.nombre} (${c.medios})` })),
+          { id: 'sin-cliente', nombre: 'Sin cliente' },
+        ].map((c) => (
+          <button
+            key={c.id}
+            type="button"
+            onClick={() => elegirCliente(c.id)}
+            className={`h-[32px] px-[14px] rounded-full text-[13px] border transition-colors ${
+              cliente === c.id ? 'bg-[#0E82EC] border-[#0E82EC] text-white' : 'border-newTableBorder hover:border-[#0E82EC]'
+            }`}
+          >
+            {c.nombre}
+          </button>
+        ))}
+        <button type="button" className={`${boton} !h-[32px] !rounded-full`} onClick={abrirNuevoCliente}>
+          + Cliente
+        </button>
+        {clienteActual && (
+          <button
+            type="button"
+            className={`${boton} !h-[32px] !rounded-full ms-auto`}
+            onClick={() => abrirKit(clienteActual)}
+          >
+            <span
+              className="inline-block w-[14px] h-[14px] rounded-full border border-white/40"
+              style={{ background: clienteActual.marca?.colorAcento || '#0E82EC' }}
+            />
+            Kit de marca
+          </button>
+        )}
       </div>
 
       <div className="flex flex-wrap items-center gap-[10px] text-[14px] p-[12px] rounded-[10px] bg-[#0E82EC]/5 border border-[#0E82EC]/20">
@@ -849,7 +1106,12 @@ export const BibliotecaComponent: FC = () => {
                 <div className="text-[14px] font-[600] truncate" title={nombreDe(m)}>
                   {nombreDe(m)}
                 </div>
-                <div className="text-[12px] opacity-60">{fecha(m.createdAt)}</div>
+                <div className="text-[12px] opacity-60">
+                  {fecha(m.createdAt)}
+                  {cliente === 'todos' && m.customerId
+                    ? ` · ${clientes.find((c) => c.id === m.customerId)?.nombre || ''}`
+                    : ''}
+                </div>
                 {esVideo(m.path) && (
                   <>
                     <button className={`${botonPrincipal} !h-[34px] !text-[13px] w-full`} onClick={() => abrirSubtitulos('automatico', m)}>
