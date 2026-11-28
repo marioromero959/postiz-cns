@@ -19,12 +19,33 @@ export const urlInterna = (url: string) => {
     : url;
 };
 
+export type HerramientaVideo = 'subtitulos' | 'clips' | 'limpio';
+
+/** Como correrHerramienta, pero también devuelve lo que se dice en el video (transcripción). */
+export async function correrTrabajo(
+  tool: HerramientaVideo,
+  source: string,
+  options: Record<string, any>,
+  onEtapa?: (etapa: string, progreso: number) => void
+): Promise<{ videos: string[]; texto: string; detalle?: any }> {
+  return ejecutar(tool, source, options, onEtapa);
+}
+
 /** Manda el trabajo, espera hasta 3 horas y devuelve los videos como data URL (el servicio no es público). */
 export async function correrHerramienta(
-  tool: 'subtitulos' | 'clips',
+  tool: HerramientaVideo,
   source: string,
   options: Record<string, any>
 ): Promise<string[]> {
+  return (await ejecutar(tool, source, options)).videos;
+}
+
+async function ejecutar(
+  tool: HerramientaVideo,
+  source: string,
+  options: Record<string, any>,
+  onEtapa?: (etapa: string, progreso: number) => void
+): Promise<{ videos: string[]; texto: string; detalle?: any }> {
   const inicio = await fetch(`${BASE()}/jobs`, {
     method: 'POST',
     headers: HEADERS(),
@@ -44,6 +65,9 @@ export async function correrHerramienta(
         signal: AbortSignal.timeout(15000),
       })
     ).json();
+    if (onEtapa && estado?.etapa) {
+      onEtapa(estado.etapa, estado.progreso || 0);
+    }
     if (estado?.estado === 'listo') {
       const videos: string[] = [];
       for (const nombre of estado.archivos || []) {
@@ -60,7 +84,7 @@ export async function correrHerramienta(
       if (!videos.length) {
         throw new Error('La herramienta no devolvió ningún video');
       }
-      return videos;
+      return { videos, texto: estado.texto || '', detalle: estado.detalle };
     }
     if (estado?.estado === 'error') {
       throw new Error(estado.error || 'La herramienta falló');

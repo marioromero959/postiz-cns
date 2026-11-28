@@ -8,6 +8,7 @@ Corre solo dentro de la red de Docker de Postiz (no publica puertos).
 Todo salvo /health y /files pide el header x-tools-token (TOOLS_TOKEN). Los ids son aleatorios.
 
 Herramientas:
+  limpio:     Whisper (por palabra) -> corta silencios y muletillas -> subtítulos quemados.
   subtitulos: Whisper local (faster-whisper) -> VideoCaptioner corrige/traduce con el LLM -> subtítulos quemados.
   clips:      AutoClip (Whisper + LLM) elige los mejores momentos y arma clips verticales para redes.
 """
@@ -113,16 +114,10 @@ def transcribir(video: Path, srt: Path, idioma: str, t: dict):
     srt.write_text("\n".join(lineas), encoding="utf-8")
 
 
-def tool_subtitulos(carpeta: Path, fuente: str, op: dict, t: dict) -> list:
-    idioma = op.get("idioma") if op.get("idioma") in IDIOMAS else "es"
-    traducir = str(op.get("traducir_a") or "").strip()
-    t["etapa"] = "descargando el video"
-    video = descargar(fuente, carpeta / "entrada.mp4")
-    crudo = carpeta / "crudo.srt"
-    transcribir(video, crudo, idioma, t)
-
+def quemar_subtitulos(video: Path, crudo: Path, carpeta: Path, traducir: str, t: dict, nombre: str) -> Path:
+    """Corrige (y traduce si se pide) los subtítulos con el LLM y los quema en el video."""
     t["etapa"] = "corrigiendo los subtítulos con IA"
-    t["progreso"] = 65
+    t["progreso"] = max(t.get("progreso") or 0, 65)
     final = carpeta / "final.srt"
     cmd = ["videocaptioner", "subtitle", str(crudo), "-o", str(final), "--format", "srt",
            "--api-key", LLM_KEY, "--api-base", LLM_BASE, "--model", LLM_MODEL]
@@ -135,13 +130,134 @@ def tool_subtitulos(carpeta: Path, fuente: str, op: dict, t: dict) -> list:
         shutil.copy(crudo, final)
 
     t["etapa"] = "quemando los subtítulos en el video"
-    t["progreso"] = 80
-    salida = carpeta / "subtitulado.mp4"
+    t["progreso"] = max(t.get("progreso") or 0, 80)
+    salida = carpeta / nombre
     run(["videocaptioner", "synthesize", str(video), "-s", str(final), "--subtitle-mode", "hard",
-         "--quality", "high", "--render-mode", "ass", "--style", "cns", "--font-file", FUENTE, "-o", str(salida)], timeout=3 * 3600)
+         "--quality", "high", "--render-mode", "ass", "--style", "cns", "--font-file", FUENTE,
+         "-o", str(salida)], timeout=3 * 3600)
     if not salida.exists():
         raise RuntimeError("VideoCaptioner no generó el video")
-    return [salida.name]
+    return salida
+
+
+def tool_subtitulos(carpeta: Path, fuente: str, op: dict, t: dict) -> list:
+    idioma = op.get("idioma") if op.get("idioma") in IDIOMAS else "es"
+    traducir = str(op.get("traducir_a") or "").strip()
+    t["etapa"] = "descargando el video"
+    video = descargar(fuente, carpeta / "entrada.mp4")
+    crudo = carpeta / "crudo.srt"
+    transcribir(video, crudo, idioma, t)
+    return [quemar_subtitulos(video, crudo, carpeta, traducir, t, "subtitulado.mp4").name]
+
+
+# --- Video limpio: sacar silencios y muletillas, y subtitular ---------------------------------
+MULETILLAS = {"eh", "ehh", "eeh", "em", "emm", "ehm", "mmm", "mm", "hmm", "ah", "am", "uh", "um"}
+PAUSA = float(os.environ.get("LIMPIO_PAUSA", "0.6"))     # silencios más largos que esto se cortan
+MARGEN = float(os.environ.get("LIMPIO_MARGEN", "0.15"))  # aire que se deja antes y después de hablar
+
+
+def _palabras(video: Path, idioma: str, t: dict):
+    global _whisper
+    from faster_whisper import WhisperModel
+
+    if _whisper is None:
+        t["etapa"] = "cargando Whisper"
+        _whisper = WhisperModel(WHISPER_MODEL, device="cpu", compute_type="int8", download_root=WHISPER_DIR)
+    t["etapa"] = "transcribiendo el audio"
+    segmentos, info = _whisper.transcribe(
+        str(video), language=None if idioma == "auto" else idioma, word_timestamps=True, beam_size=1
+    )
+    palabras = []
+    for s in segmentos:
+        for w in s.words or []:
+            palabras.append((float(w.start), float(w.end), w.word.strip()))
+        if info.duration:
+            t["progreso"] = min(45, int(s.end / info.duration * 45))
+    return palabras, float(info.duration or 0)
+
+
+def _tramos(palabras, duracion):
+    """Tramos del video original que se conservan: donde se habla, sin pausas largas ni muletillas."""
+    utiles = [p for p in palabras if re.sub(r"[^\wáéíóúñü]", "", p[2].lower()) not in MULETILLAS]
+    tramos = []
+    for ini, fin, _ in utiles:
+        a, b = max(0.0, ini - MARGEN), min(duracion or fin + MARGEN, fin + MARGEN)
+        if tramos and a - tramos[-1][1] <= PAUSA - 2 * MARGEN:
+            tramos[-1][1] = max(tramos[-1][1], b)
+        else:
+            tramos.append([a, b])
+    return utiles, [(a, b) for a, b in tramos if b - a > 0.05]
+
+
+def _srt_desde_palabras(utiles, tramos, destino: Path):
+    """Subtítulos en la línea de tiempo del video ya cortado (bloques cortos, de hasta 7 palabras)."""
+    inicios, acumulado = [], 0.0
+    for a, b in tramos:
+        inicios.append(acumulado)
+        acumulado += b - a
+
+    def nuevo(tiempo):
+        for (a, b), base in zip(tramos, inicios):
+            if a <= tiempo <= b:
+                return base + (tiempo - a)
+        return None
+
+    bloques, actual = [], []
+    for ini, fin, texto in utiles:
+        n_ini, n_fin = nuevo(ini), nuevo(fin)
+        if n_ini is None or n_fin is None:
+            continue
+        actual.append((n_ini, n_fin, texto))
+        corta = texto.endswith((".", "?", "!", ",")) and len(actual) >= 3
+        if len(actual) >= 7 or corta or n_fin - actual[0][0] > 3:
+            bloques.append(actual)
+            actual = []
+    if actual:
+        bloques.append(actual)
+    lineas = []
+    for i, b in enumerate(bloques, 1):
+        lineas.append(f"{i}\n{srt_tiempo(b[0][0])} --> {srt_tiempo(b[-1][1])}\n{' '.join(p[2] for p in b)}\n")
+    destino.write_text("\n".join(lineas), encoding="utf-8")
+    return acumulado
+
+
+def tool_limpio(carpeta: Path, fuente: str, op: dict, t: dict) -> list:
+    idioma = op.get("idioma") if op.get("idioma") in IDIOMAS else "es"
+    t["etapa"] = "descargando el video"
+    video = descargar(fuente, carpeta / "entrada.mp4")
+    palabras, duracion = _palabras(video, idioma, t)
+    if not palabras:
+        raise RuntimeError("No se detectó voz en el video")
+    t["texto"] = " ".join(p[2] for p in palabras)[:8000]
+
+    cortar = str(op.get("cortar_silencios", "true")).lower() not in ("false", "0", "no")
+    if cortar:
+        utiles, tramos = _tramos(palabras, duracion)
+    else:
+        utiles, tramos = palabras, [(0.0, duracion)]
+    if not tramos:
+        raise RuntimeError("No quedó nada después de sacar los silencios")
+    crudo = carpeta / "crudo.srt"
+    final_dur = _srt_desde_palabras(utiles, tramos, crudo)
+
+    recortado = video
+    sobra_borde = tramos[0][0] > 0.3 or duracion - tramos[-1][1] > 0.3
+    if cortar and (len(tramos) > 1 or sobra_borde):
+        t["etapa"] = "cortando silencios y pausas"
+        t["progreso"] = 50
+        expr = "+".join(f"between(t,{a:.3f},{b:.3f})" for a, b in tramos)
+        (carpeta / "filtro.txt").write_text(
+            f"[0:v]select='{expr}',setpts=N/FRAME_RATE/TB[v];[0:a]aselect='{expr}',asetpts=N/SR/TB[a]",
+            encoding="utf-8",
+        )
+        recortado = carpeta / "recortado.mp4"
+        run(["ffmpeg", "-y", "-loglevel", "error", "-i", str(video), "-filter_complex_script",
+             str(carpeta / "filtro.txt"), "-map", "[v]", "-map", "[a]", "-c:v", "libx264", "-preset", "veryfast",
+             "-crf", "21", "-c:a", "aac", "-b:a", "160k", "-movflags", "+faststart", str(recortado)],
+            timeout=3 * 3600)
+
+    t["detalle"] = {"duracion_original": round(duracion, 1), "duracion_final": round(final_dur, 1)}
+    return [quemar_subtitulos(recortado, crudo, carpeta, "", t, "limpio.mp4").name]
 
 
 def tool_clips(carpeta: Path, fuente: str, op: dict, t: dict) -> list:
@@ -222,7 +338,7 @@ def tool_clips(carpeta: Path, fuente: str, op: dict, t: dict) -> list:
     return archivos
 
 
-HERRAMIENTAS = {"subtitulos": tool_subtitulos, "clips": tool_clips}
+HERRAMIENTAS = {"subtitulos": tool_subtitulos, "clips": tool_clips, "limpio": tool_limpio}
 
 
 def trabajador():
@@ -292,7 +408,7 @@ class Handler(BaseHTTPRequestHandler):
         m = re.match(r"^/jobs/([0-9a-f-]{36})$", self.path)
         if m and m.group(1) in trabajos:
             t = trabajos[m.group(1)]
-            return self._json(200, {k: t.get(k) for k in ("estado", "etapa", "progreso", "error", "archivos", "resumen")})
+            return self._json(200, {k: t.get(k) for k in ("estado", "etapa", "progreso", "error", "archivos", "resumen", "texto", "detalle")})
         return self._json(404, {"error": "No existe"})
 
     def do_POST(self):

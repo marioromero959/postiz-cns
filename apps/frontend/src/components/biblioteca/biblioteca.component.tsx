@@ -22,13 +22,23 @@ interface Medio {
 
 interface Trabajo {
   jobId: string;
-  tipo: 'subtitulos' | 'autoclip';
+  tipo: 'subtitulos' | 'autoclip' | 'automatico';
   nombre: string;
   inicio: number;
 }
 
 const CLAVE_TRABAJOS = 'cns-biblioteca-trabajos';
-const CLAVE_AUTO = 'cns-biblioteca-auto-clips';
+const CLAVE_AL_SUBIR = 'cns-biblioteca-al-subir';
+
+interface Cuenta {
+  id: string;
+  nombre: string;
+  redes: { id: string; nombre: string; red: string; reconectar: boolean }[];
+}
+interface AlSubir {
+  modo: 'nada' | 'clips' | 'automatico';
+  cuenta: string;
+}
 
 const leer = <T,>(clave: string, defecto: T): T => {
   try {
@@ -198,6 +208,80 @@ const OpcionesHerramienta: FC<{
   );
 };
 
+const EditarYPublicar: FC<{
+  cuentas: Cuenta[];
+  onEmpezar: (op: { cuenta: string; idioma: string; cortarSilencios: boolean; indicaciones: string }) => void;
+  cerrar: () => void;
+}> = ({ cuentas, onEmpezar, cerrar }) => {
+  const [cuenta, setCuenta] = useState(cuentas[0]?.id || '');
+  const [idioma, setIdioma] = useState('es');
+  const [cortar, setCortar] = useState(true);
+  const [indicaciones, setIndicaciones] = useState('');
+  const elegida = cuentas.find((c) => c.id === cuenta);
+  return (
+    <div className="flex flex-col gap-[14px] min-w-[min(520px,82vw)]">
+      <div className="text-[13px] opacity-70">
+        Le saca los silencios y las muletillas, le pone subtítulos y deja un borrador por cada red de la cuenta,
+        con un texto escrito para esa red. Vos revisás y aprobás en el calendario: nada se publica solo.
+        Un video de 5 minutos tarda unos 5.
+      </div>
+      <label className="flex flex-col gap-[6px]">
+        <span className="text-[14px]">Cuenta</span>
+        <select className={claseCampo} value={cuenta} onChange={(e) => setCuenta(e.target.value)}>
+          {cuentas.map((c) => (
+            <option key={c.id} value={c.id}>
+              {c.nombre} ({c.redes.length} {c.redes.length === 1 ? 'red' : 'redes'})
+            </option>
+          ))}
+        </select>
+        {elegida && (
+          <span className="text-[12px] opacity-70">
+            {elegida.redes.map((r) => r.nombre + (r.reconectar ? ' (hay que reconectarla)' : '')).join(' · ')}
+          </span>
+        )}
+      </label>
+      <label className="flex flex-col gap-[6px]">
+        <span className="text-[14px]">Idioma en el que se habla</span>
+        <select className={claseCampo} value={idioma} onChange={(e) => setIdioma(e.target.value)}>
+          <option value="es">Español</option>
+          <option value="en">Inglés</option>
+          <option value="pt">Portugués</option>
+          <option value="auto">Detectar solo</option>
+        </select>
+      </label>
+      <label className="flex items-center gap-[10px] text-[14px] cursor-pointer">
+        <input type="checkbox" checked={cortar} onChange={(e) => setCortar(e.target.checked)} />
+        Cortar silencios, pausas largas y muletillas (eh, em, mmm)
+      </label>
+      <label className="flex flex-col gap-[6px]">
+        <span className="text-[14px]">Indicaciones para los textos (opcional)</span>
+        <textarea
+          className={claseCampo}
+          rows={2}
+          placeholder="Ej: invitar a escribir por WhatsApp, mencionar la promo de diciembre"
+          value={indicaciones}
+          onChange={(e) => setIndicaciones(e.target.value)}
+        />
+      </label>
+      <div className="flex justify-end gap-[8px]">
+        <button className={boton} onClick={cerrar}>
+          Cancelar
+        </button>
+        <button
+          className={botonPrincipal}
+          disabled={!cuenta}
+          onClick={() => {
+            onEmpezar({ cuenta, idioma, cortarSilencios: cortar, indicaciones });
+            cerrar();
+          }}
+        >
+          Empezar
+        </button>
+      </div>
+    </div>
+  );
+};
+
 export const BibliotecaComponent: FC = () => {
   const fetch = useFetch();
   const toaster = useToaster();
@@ -206,12 +290,12 @@ export const BibliotecaComponent: FC = () => {
   const [busqueda, setBusqueda] = useState('');
   const [busquedaActiva, setBusquedaActiva] = useState('');
   const [subiendo, setSubiendo] = useState(false);
-  const [auto, setAuto] = useState(false);
+  const [alSubir, setAlSubir] = useState<AlSubir>({ modo: 'nada', cuenta: '' });
   const [trabajos, setTrabajos] = useState<Trabajo[]>([]);
   const archivo = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
-    setAuto(leer(CLAVE_AUTO, false));
+    setAlSubir(leer(CLAVE_AL_SUBIR, { modo: 'nada', cuenta: '' } as AlSubir));
     setTrabajos(leer(CLAVE_TRABAJOS, [] as Trabajo[]));
   }, []);
 
@@ -224,6 +308,17 @@ export const BibliotecaComponent: FC = () => {
     `biblioteca-${page}-${busquedaActiva}`,
     cargar
   );
+
+  const { data: datosCuentas } = useSWR<{ disponible: boolean; cuentas: Cuenta[] }>(
+    'cns-cuentas',
+    async () => (await fetch('/cns/cuentas')).json()
+  );
+  const cuentas = datosCuentas?.cuentas || [];
+
+  const cambiarAlSubir = (v: AlSubir) => {
+    setAlSubir(v);
+    guardar(CLAVE_AL_SUBIR, v);
+  };
 
   const actualizarTrabajos = useCallback((lista: Trabajo[]) => {
     setTrabajos(lista);
@@ -255,6 +350,27 @@ export const BibliotecaComponent: FC = () => {
     []
   );
 
+  const empezarAutomatico = useCallback(
+    async (
+      medio: Medio,
+      op: { cuenta: string; idioma: string; cortarSilencios: boolean; indicaciones: string }
+    ) => {
+      const r = await fetch('/cns/automatico', {
+        method: 'POST',
+        body: JSON.stringify({ video: medio.path, nombre: nombreDe(medio), ...op }),
+      });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok || !j?.id) {
+        toaster.show(j?.message || 'No se pudo empezar', 'warning');
+        return;
+      }
+      const nuevo: Trabajo = { jobId: j.id, tipo: 'automatico', nombre: nombreDe(medio), inicio: Date.now() };
+      actualizarTrabajos([...leer(CLAVE_TRABAJOS, [] as Trabajo[]), nuevo]);
+      toaster.show('Editando el video. Cuando esté, vas a tener los borradores en el calendario.', 'success');
+    },
+    []
+  );
+
   // Seguimiento de los trabajos en curso (sigue aunque se cierre y se vuelva a abrir la página)
   useEffect(() => {
     if (!trabajos.length) return;
@@ -264,6 +380,24 @@ export const BibliotecaComponent: FC = () => {
       let hubo = false;
       for (const t of lista) {
         try {
+          if (t.tipo === 'automatico') {
+            const r = await fetch(`/cns/automatico/${encodeURIComponent(t.jobId)}`);
+            const s = await r.json().catch(() => ({}));
+            if (s?.estado === 'listo') {
+              hubo = true;
+              toaster.show(
+                s.borradores
+                  ? `"${t.nombre}" listo: ${s.borradores} borradores en el calendario para revisar`
+                  : `"${t.nombre}" listo: el video quedó en la biblioteca (la cuenta no tiene redes)`,
+                'success'
+              );
+            } else if (s?.estado === 'error' || r.status === 404) {
+              toaster.show(`No se pudo procesar "${t.nombre}": ${s?.error || 'se reinició el servidor'}`, 'warning');
+            } else {
+              quedan.push({ ...t, etapa: s?.etapa } as any);
+            }
+            continue;
+          }
           const r = await fetch(`/media/generate-video/job/${encodeURIComponent(t.jobId)}`);
           const s = await r.json();
           if (s?.status === 'completed') {
@@ -300,8 +434,11 @@ export const BibliotecaComponent: FC = () => {
           toaster.show(`No se pudo subir "${f.name}"`, 'warning');
           continue;
         }
-        if (auto && esVideo(medio.path)) {
+        if (esVideo(medio.path) && alSubir.modo === 'clips') {
           await empezar('autoclip', medio, { idioma: 'es', plataforma: 'instagram_reels', maximo: '3' });
+        }
+        if (esVideo(medio.path) && alSubir.modo === 'automatico' && alSubir.cuenta) {
+          await empezarAutomatico(medio, { cuenta: alSubir.cuenta, idioma: 'es', cortarSilencios: true, indicaciones: '' });
         }
       }
       setSubiendo(false);
@@ -309,7 +446,7 @@ export const BibliotecaComponent: FC = () => {
       setPage(1);
       mutate();
     },
-    [auto, empezar]
+    [alSubir, empezar, empezarAutomatico]
   );
 
   const eliminar = useCallback(async (m: Medio) => {
@@ -349,6 +486,16 @@ export const BibliotecaComponent: FC = () => {
       ),
     });
 
+  const abrirAutomatico = (m: Medio) =>
+    cuentas.length
+      ? modals.openModal({
+          title: 'Editar y publicar',
+          children: (close: () => void) => (
+            <EditarYPublicar cuentas={cuentas} cerrar={close} onEmpezar={(op) => empezarAutomatico(m, op)} />
+          ),
+        })
+      : toaster.show('Conectá al menos una red para poder dejar borradores', 'warning');
+
   const medios = data?.results || [];
 
   return (
@@ -384,17 +531,36 @@ export const BibliotecaComponent: FC = () => {
         </div>
       </div>
 
-      <label className="flex items-center gap-[10px] text-[14px] cursor-pointer w-fit">
-        <input
-          type="checkbox"
-          checked={auto}
-          onChange={(e) => {
-            setAuto(e.target.checked);
-            guardar(CLAVE_AUTO, e.target.checked);
-          }}
-        />
-        Al subir un video, recortarlo solo en 3 clips para Reels con subtítulos
-      </label>
+      <div className="flex flex-wrap items-center gap-[10px] text-[14px]">
+        <span>Al subir un video:</span>
+        <select
+          className={`${claseCampo} w-auto`}
+          value={alSubir.modo}
+          onChange={(e) =>
+            cambiarAlSubir({ ...alSubir, modo: e.target.value as AlSubir['modo'], cuenta: alSubir.cuenta || cuentas[0]?.id || '' })
+          }
+        >
+          <option value="nada">No hacer nada</option>
+          <option value="automatico">Editarlo (silencios y subtítulos) y dejar borradores en las redes</option>
+          <option value="clips">Recortarlo en 3 clips para Reels con subtítulos</option>
+        </select>
+        {alSubir.modo === 'automatico' && (
+          <>
+            <span>de</span>
+            <select
+              className={`${claseCampo} w-auto`}
+              value={alSubir.cuenta}
+              onChange={(e) => cambiarAlSubir({ ...alSubir, cuenta: e.target.value })}
+            >
+              {cuentas.map((c) => (
+                <option key={c.id} value={c.id}>
+                  {c.nombre}
+                </option>
+              ))}
+            </select>
+          </>
+        )}
+      </div>
 
       {!!trabajos.length && (
         <div className="flex flex-col gap-[6px] p-[14px] rounded-[10px] border border-[#612BD3]/40 bg-[#612BD3]/10">
@@ -402,7 +568,8 @@ export const BibliotecaComponent: FC = () => {
           {trabajos.map((t) => (
             <div key={t.jobId} className="text-[13px] flex items-center gap-[8px]">
               <div className="animate-spin h-[14px] w-[14px] border-2 border-[#612BD3] border-t-transparent rounded-full" />
-              {t.tipo === 'autoclip' ? 'Clips' : 'Subtítulos'} de &quot;{t.nombre}&quot; · hace{' '}
+              {t.tipo === 'autoclip' ? 'Clips' : t.tipo === 'automatico' ? 'Edición y borradores' : 'Subtítulos'} de &quot;{t.nombre}&quot;
+              {(t as any).etapa ? ` (${(t as any).etapa})` : ''} · hace{' '}
               {Math.max(1, Math.round((Date.now() - t.inicio) / 60000))} min
             </div>
           ))}
@@ -438,6 +605,11 @@ export const BibliotecaComponent: FC = () => {
                 <div className="text-[12px] opacity-60">
                   {[fecha(m.createdAt), tamano(m.fileSize)].filter(Boolean).join(' · ')}
                 </div>
+                {esVideo(m.path) && (
+                  <button className={`${botonPrincipal} w-full justify-center h-[36px] text-[13px]`} onClick={() => abrirAutomatico(m)}>
+                    Editar y publicar
+                  </button>
+                )}
                 {esVideo(m.path) && (
                   <div className="grid grid-cols-2 gap-[6px]">
                     <button className={boton} onClick={() => abrirHerramienta('subtitulos', m)}>
