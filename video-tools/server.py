@@ -172,11 +172,18 @@ def tool_clips(carpeta: Path, fuente: str, op: dict, t: dict) -> list:
         "OPENAI_BASE_URL": LLM_BASE,
         "API_MODEL_NAME": LLM_MODEL,
         "PROCESSING_MAX_CLIPS_PER_COLLECTION": str(maximo),
+        # temporales en el mismo disco que el proyecto (AutoClip mueve archivos con os.replace)
+        "TMPDIR": str(carpeta / "tmp"),
     })
+    (carpeta / "tmp").mkdir(exist_ok=True)
     cmd = ["autoclip", "produce", origen, "--srt", str(srt), "--platform", plataforma, "--json",
            "--timeout", str(3 * 3600)]
-    if op.get("instruccion"):
-        cmd += ["--instruction", str(op["instruccion"])[:500]]
+    # Sin indicación, AutoClip a veces toma una charla con poca imagen como si fuera un video de juegos
+    instruccion = str(op.get("instruccion") or "").strip() or (
+        "Es una charla, entrevista o contenido de un negocio (no es un video de juegos). "
+        "Buscá los momentos más útiles, claros o llamativos para redes."
+    )
+    cmd += ["--instruction", instruccion[:500]]
     r = subprocess.run(cmd, cwd=str(carpeta), env=env, capture_output=True, text=True, timeout=4 * 3600)
     try:
         datos = json.loads(r.stdout[r.stdout.index("{"):])
