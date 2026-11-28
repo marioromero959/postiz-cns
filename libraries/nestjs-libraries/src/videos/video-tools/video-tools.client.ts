@@ -19,7 +19,27 @@ export const urlInterna = (url: string) => {
     : url;
 };
 
-export type HerramientaVideo = 'subtitulos' | 'clips' | 'limpio';
+export type HerramientaVideo = 'subtitulos' | 'clips' | 'limpio' | 'transcribir' | 'quemar';
+
+export interface Subtitulo {
+  inicio: number;
+  fin: number;
+  texto: string;
+}
+
+export interface ResultadoTrabajo {
+  videos: string[];
+  texto: string;
+  detalle?: any;
+  cues?: Subtitulo[];
+  jobId: string;
+}
+
+/** Estilos de subtítulos que ofrece el servicio. */
+export async function estilosDisponibles() {
+  const r = await fetch(`${BASE()}/estilos`, { headers: HEADERS(), signal: AbortSignal.timeout(15000) });
+  return r.json();
+}
 
 /** Como correrHerramienta, pero también devuelve lo que se dice en el video (transcripción). */
 export async function correrTrabajo(
@@ -27,7 +47,7 @@ export async function correrTrabajo(
   source: string,
   options: Record<string, any>,
   onEtapa?: (etapa: string, progreso: number) => void
-): Promise<{ videos: string[]; texto: string; detalle?: any }> {
+): Promise<ResultadoTrabajo> {
   return ejecutar(tool, source, options, onEtapa);
 }
 
@@ -45,11 +65,11 @@ async function ejecutar(
   source: string,
   options: Record<string, any>,
   onEtapa?: (etapa: string, progreso: number) => void
-): Promise<{ videos: string[]; texto: string; detalle?: any }> {
+): Promise<ResultadoTrabajo> {
   const inicio = await fetch(`${BASE()}/jobs`, {
     method: 'POST',
     headers: HEADERS(),
-    body: JSON.stringify({ tool, source: urlInterna(source), options }),
+    body: JSON.stringify({ tool, source: source ? urlInterna(source) : '', options }),
     signal: AbortSignal.timeout(30000),
   });
   const { id, error } = await inicio.json().catch(() => ({} as any));
@@ -58,7 +78,7 @@ async function ejecutar(
   }
 
   for (let intento = 0; intento < 2160; intento++) {
-    await timer(5000);
+    await timer(3000);
     const estado = await (
       await fetch(`${BASE()}/jobs/${id}`, {
         headers: HEADERS(),
@@ -81,10 +101,10 @@ async function ejecutar(
           `data:video/mp4;base64,${Buffer.from(await r.arrayBuffer()).toString('base64')}`
         );
       }
-      if (!videos.length) {
+      if (!videos.length && tool !== 'transcribir') {
         throw new Error('La herramienta no devolvió ningún video');
       }
-      return { videos, texto: estado.texto || '', detalle: estado.detalle };
+      return { videos, texto: estado.texto || '', detalle: estado.detalle, cues: estado.cues, jobId: id };
     }
     if (estado?.estado === 'error') {
       throw new Error(estado.error || 'La herramienta falló');

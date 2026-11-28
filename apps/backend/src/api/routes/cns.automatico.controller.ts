@@ -18,6 +18,8 @@ import { UploadFactory } from '@gitroom/nestjs-libraries/upload/upload.factory';
 import { makeId } from '@gitroom/nestjs-libraries/services/make.is';
 import {
   correrTrabajo,
+  estilosDisponibles,
+  Subtitulo,
   videoToolsDisponible,
 } from '@gitroom/nestjs-libraries/videos/video-tools/video-tools.client';
 import {
@@ -26,25 +28,52 @@ import {
 } from '@gitroom/nestjs-libraries/openai/openai.config';
 
 /**
- * CNS: "Editar y publicar". Toma un video sin editar de la biblioteca, le saca silencios y muletillas,
- * le pone subtítulos (servicio video-tools), lo guarda en la biblioteca y arma UN BORRADOR POR RED
- * de la cuenta elegida (CNS o un cliente), con un texto escrito por la IA para cada red.
+ * CNS: trabajos de video de la Biblioteca, con avance real.
+ *  - subtitulos: transcribe, corrige con IA y pone los subtítulos.
+ *  - limpio:     además corta silencios y muletillas.
+ *  - automatico: "Editar y publicar": limpio + un BORRADOR POR RED de la cuenta elegida, con texto de la IA.
+ *  - clips:      AutoClip arma clips cortos con subtítulos.
+ * Con "revisar", se frena después de transcribir: se editan los subtítulos y el estilo, y recién ahí se quema.
  * Los borradores se revisan y aprueban desde el calendario: nada se publica solo.
  */
+type Tipo = 'subtitulos' | 'limpio' | 'automatico' | 'clips';
+
+interface Opciones {
+  idioma?: string;
+  traducirA?: string;
+  cortarSilencios?: boolean;
+  estilo?: string;
+  posicion?: string;
+  revisar?: boolean;
+  cuenta?: string;
+  indicaciones?: string;
+  plataforma?: string;
+  maximo?: number | string;
+  instruccion?: string;
+}
+
 interface Trabajo {
   org: string;
-  estado: 'procesando' | 'listo' | 'error';
+  tipo: Tipo;
+  estado: 'procesando' | 'revisar' | 'listo' | 'error';
   etapa: string;
   progreso: number;
   error?: string;
   nombre: string;
-  borradores?: number;
-  mediaPath?: string;
+  video: string;
+  opciones: Opciones;
   creado: number;
+  cues?: Subtitulo[];
+  baseJob?: string;
+  texto?: string;
+  medios?: { id: string; path: string }[];
+  borradores?: number;
+  detalle?: any;
 }
 
 const trabajos = new Map<string, Trabajo>();
 const SEIS_HORAS = 6 * 3600 * 1000;
+const TIPOS: Tipo[] = ['subtitulos', 'limpio', 'automatico', 'clips'];
 
 // Cuánto texto admite cada red (aproximado, para que la IA no se pase)
 const LARGO: Record<string, number> = {
@@ -95,119 +124,210 @@ export class CnsAutomaticoController {
     return { disponible: videoToolsDisponible(), cuentas: [...grupos.values()] };
   }
 
-  @Post('/automatico')
-  async empezar(
-    @GetOrgFromRequest() org: Organization,
-    @Body()
-    body: {
-      video: string;
-      nombre?: string;
-      cuenta: string;
-      idioma?: string;
-      cortarSilencios?: boolean;
-      indicaciones?: string;
+  @Get('/estilos')
+  async estilos() {
+    if (!videoToolsDisponible()) {
+      return { estilos: [], posiciones: [] };
     }
+    return estilosDisponibles();
+  }
+
+  @Post('/trabajos')
+  empezar(
+    @GetOrgFromRequest() org: Organization,
+    @Body() body: { tipo: Tipo; video: string; nombre?: string; opciones?: Opciones }
   ) {
     if (!videoToolsDisponible()) {
       throw new BadRequestException('El servicio de video no está configurado');
     }
-    if (!body?.video || !body?.cuenta) {
-      throw new BadRequestException('Falta el video o la cuenta');
+    if (!body?.video || !TIPOS.includes(body?.tipo)) {
+      throw new BadRequestException('Falta el video o el tipo de trabajo');
+    }
+    if (body.tipo === 'automatico' && !body.opciones?.cuenta) {
+      throw new BadRequestException('Elegí la cuenta donde dejar los borradores');
+    }
+    for (const [k, v] of trabajos) {
+      if (Date.now() - v.creado > SEIS_HORAS) trabajos.delete(k);
     }
     const id = makeId(16);
     const t: Trabajo = {
       org: org.id,
+      tipo: body.tipo,
       estado: 'procesando',
       etapa: 'en cola',
       progreso: 0,
-      nombre: body.nombre || 'video',
+      nombre: (body.nombre || 'video').slice(0, 120),
+      video: body.video,
+      opciones: body.opciones || {},
       creado: Date.now(),
     };
     trabajos.set(id, t);
-    // Sigue en segundo plano; la Biblioteca consulta el estado
-    this.procesar(org, t, body).catch((e) => {
-      t.estado = 'error';
-      t.error = String(e?.message || e).slice(0, 500);
-    });
+    this.primeraEtapa(org, t).catch((e) => this.fallo(t, e));
     return { id };
   }
 
-  @Get('/automatico/:id')
+  @Get('/trabajos/:id')
   estado(@GetOrgFromRequest() org: Organization, @Param('id') id: string) {
+    const t = this.buscar(org, id);
+    const { org: _o, video: _v, ...resto } = t;
+    return resto;
+  }
+
+  /** Después de revisar: quema los subtítulos editados con el estilo elegido (y sigue con los borradores). */
+  @Post('/trabajos/:id/continuar')
+  continuar(
+    @GetOrgFromRequest() org: Organization,
+    @Param('id') id: string,
+    @Body() body: { cues: Subtitulo[]; estilo?: string; posicion?: string }
+  ) {
+    const t = this.buscar(org, id);
+    if (t.estado !== 'revisar' || !t.baseJob) {
+      throw new BadRequestException('Este trabajo no está esperando revisión');
+    }
+    if (!Array.isArray(body?.cues) || !body.cues.length) {
+      throw new BadRequestException('No hay subtítulos');
+    }
+    t.cues = body.cues
+      .slice(0, 2000)
+      .map((c) => ({
+        inicio: Number(c.inicio) || 0,
+        fin: Number(c.fin) || 0,
+        texto: String(c.texto || '').slice(0, 300),
+      }))
+      .filter((c) => c.texto.trim() && c.fin > c.inicio);
+    t.opciones.estilo = body.estilo || t.opciones.estilo;
+    t.opciones.posicion = body.posicion || t.opciones.posicion;
+    t.estado = 'procesando';
+    t.etapa = 'poniendo los subtítulos en el video';
+    t.progreso = 0;
+    this.segundaEtapa(org, t).catch((e) => this.fallo(t, e));
+    return { ok: true };
+  }
+
+  private buscar(org: Organization, id: string) {
     const t = trabajos.get(id);
     if (!t || t.org !== org.id) {
       throw new NotFoundException();
     }
-    const { org: _o, ...resto } = t;
-    return resto;
+    return t;
   }
 
-  private async procesar(
-    org: Organization,
-    t: Trabajo,
-    body: {
-      video: string;
-      cuenta: string;
-      idioma?: string;
-      cortarSilencios?: boolean;
-      indicaciones?: string;
-    }
-  ) {
-    for (const [k, v] of trabajos) {
-      if (Date.now() - v.creado > SEIS_HORAS) trabajos.delete(k);
+  private fallo(t: Trabajo, e: any) {
+    t.estado = 'error';
+    t.error = String(e?.message || e).slice(0, 500);
+  }
+
+  private avance(t: Trabajo, desde = 0, hasta = 100) {
+    return (etapa: string, progreso: number) => {
+      t.etapa = etapa;
+      t.progreso = desde + Math.round((Math.min(100, progreso) / 100) * (hasta - desde));
+    };
+  }
+
+  private async primeraEtapa(org: Organization, t: Trabajo) {
+    const op = t.opciones;
+    if (t.tipo === 'clips') {
+      const r = await correrTrabajo(
+        'clips',
+        t.video,
+        {
+          plataforma: op.plataforma || 'instagram_reels',
+          maximo: Number(op.maximo) || 3,
+          idioma: op.idioma || 'es',
+          instruccion: op.instruccion || '',
+        },
+        this.avance(t, 0, 95)
+      );
+      return this.terminar(org, t, r.videos, r.texto, 'clip');
     }
 
-    // 1) Editar: cortar silencios y muletillas, y subtitular
-    const { videos, texto } = await correrTrabajo(
-      'limpio',
-      body.video,
-      { idioma: body.idioma || 'es', cortar_silencios: body.cortarSilencios !== false },
-      (etapa, progreso) => {
-        t.etapa = etapa;
-        t.progreso = Math.min(85, progreso);
-      }
+    const cortar = t.tipo !== 'subtitulos' && op.cortarSilencios !== false;
+    const opciones = {
+      idioma: op.idioma || 'es',
+      cortar_silencios: cortar,
+      traducir_a: op.traducirA || '',
+      estilo: op.estilo || 'clasico',
+      posicion: op.posicion || 'abajo',
+    };
+    if (op.revisar) {
+      const r = await correrTrabajo('transcribir', t.video, opciones, this.avance(t, 0, 100));
+      t.cues = r.cues || [];
+      t.baseJob = r.jobId;
+      t.texto = r.texto;
+      t.detalle = r.detalle;
+      t.estado = 'revisar';
+      t.etapa = 'listo para revisar los subtítulos';
+      t.progreso = 100;
+      return;
+    }
+    const r = await correrTrabajo(cortar ? 'limpio' : 'subtitulos', t.video, opciones, this.avance(t, 0, 92));
+    t.detalle = r.detalle;
+    return this.terminar(org, t, r.videos, r.texto, cortar ? 'editado' : 'subtitulado');
+  }
+
+  private async segundaEtapa(org: Organization, t: Trabajo) {
+    const r = await correrTrabajo(
+      'quemar',
+      '',
+      {
+        base_job: t.baseJob,
+        cues: t.cues,
+        estilo: t.opciones.estilo || 'clasico',
+        posicion: t.opciones.posicion || 'abajo',
+      },
+      this.avance(t, 0, 92)
     );
+    const cortar = t.tipo !== 'subtitulos' && t.opciones.cortarSilencios !== false;
+    // Los textos de las redes salen de los subtítulos ya corregidos por vos
+    const texto = (t.cues || []).map((c) => c.texto).join(' ') || t.texto || '';
+    return this.terminar(org, t, r.videos, texto, cortar ? 'editado' : 'subtitulado');
+  }
 
-    // 2) Guardar el video terminado en la biblioteca
+  /** Guarda los videos en la biblioteca y, si es "Editar y publicar", arma los borradores. */
+  private async terminar(org: Organization, t: Trabajo, videos: string[], texto: string, sufijo: string) {
     t.etapa = 'guardando en la biblioteca';
-    t.progreso = 88;
-    const archivo = await this.storage.uploadSimple(videos[0]);
-    const media = await this._mediaService.saveFile(
-      org.id,
-      archivo.split('/').pop()!,
-      archivo,
-      `${t.nombre} (editado)`
-    );
-    t.mediaPath = media.path;
+    t.progreso = Math.max(t.progreso, 93);
+    t.medios = [];
+    for (const [i, v] of videos.entries()) {
+      const archivo = await this.storage.uploadSimple(v);
+      const media = await this._mediaService.saveFile(
+        org.id,
+        archivo.split('/').pop()!,
+        archivo,
+        `${t.nombre} (${sufijo}${videos.length > 1 ? ` ${i + 1}` : ''})`
+      );
+      t.medios.push({ id: media.id, path: media.path });
+    }
+    if (t.tipo === 'automatico') {
+      await this.borradores(org, t, texto);
+    }
+    t.estado = 'listo';
+    t.etapa = 'listo';
+    t.progreso = 100;
+  }
 
-    // 3) Redes de la cuenta elegida
+  private async borradores(org: Organization, t: Trabajo, texto: string) {
+    const media = t.medios![0];
     const redes = (await this._integrationService.getIntegrationsList(org.id)).filter(
       (i) =>
         !i.disabled &&
-        (body.cuenta === 'sin-cliente' ? !i.customer : i.customer?.id === body.cuenta)
+        (t.opciones.cuenta === 'sin-cliente' ? !i.customer : i.customer?.id === t.opciones.cuenta)
     );
+    t.borradores = 0;
     if (!redes.length) {
-      t.estado = 'listo';
-      t.etapa = 'listo (la cuenta no tiene redes conectadas: el video quedó en la biblioteca)';
-      t.progreso = 100;
-      t.borradores = 0;
       return;
     }
-
-    // 4) Un texto por red, escrito por la IA a partir de lo que se dice en el video
     t.etapa = 'escribiendo el texto para cada red';
-    t.progreso = 92;
+    t.progreso = 95;
     const textos = await this.textosPorRed(
       texto,
       redes.map((r) => ({ id: r.id, red: r.providerIdentifier, nombre: r.name })),
-      body.indicaciones
+      t.opciones.indicaciones
     );
-
-    // 5) Un borrador por red (se revisa y aprueba en el calendario)
     t.etapa = 'creando los borradores';
+    t.progreso = 98;
     const fecha = new Date(Date.now() + 24 * 3600 * 1000);
     fecha.setMinutes(0, 0, 0);
-    let creados = 0;
     for (const red of redes) {
       await this._postsService.createPost(
         org.id,
@@ -234,12 +354,8 @@ export class CnsAutomaticoController {
         } as any,
         'WEB' as any
       );
-      creados++;
+      t.borradores++;
     }
-    t.borradores = creados;
-    t.estado = 'listo';
-    t.etapa = 'listo';
-    t.progreso = 100;
   }
 
   private async textosPorRed(

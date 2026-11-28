@@ -2,15 +2,22 @@
 
 Corre solo dentro de la red de Docker de Postiz (no publica puertos).
   GET  /health                -> {"ok": true}
-  POST /jobs                  -> {"id"}      body: {"tool": "subtitulos"|"clips", "source": URL, "options": {...}}
-  GET  /jobs/<id>             -> {"estado": "en_cola"|"procesando"|"listo"|"error", "etapa", "error", "archivos": [...]}
+  GET  /estilos               -> estilos de subtítulos disponibles
+  POST /jobs                  -> {"id"}      body: {"tool", "source", "options"}
+  GET  /jobs/<id>             -> {"estado", "etapa", "progreso", "error", "archivos", "texto", "cues", ...}
   GET  /files/<id>/<nombre>   -> el video terminado (se borra a las 6 horas)
 Todo salvo /health y /files pide el header x-tools-token (TOOLS_TOKEN). Los ids son aleatorios.
 
 Herramientas:
-  limpio:     Whisper (por palabra) -> corta silencios y muletillas -> subtítulos quemados.
-  subtitulos: Whisper local (faster-whisper) -> VideoCaptioner corrige/traduce con el LLM -> subtítulos quemados.
-  clips:      AutoClip (Whisper + LLM) elige los mejores momentos y arma clips verticales para redes.
+  transcribir: prepara el video (1080p/30fps), lo transcribe con Whisper, opcionalmente corta silencios y
+               muletillas, y corrige el texto con el LLM (VideoCaptioner). Devuelve los subtítulos para revisar.
+  quemar:      pone los subtítulos (los revisados) con un estilo sobre el video preparado por "transcribir".
+  subtitulos:  transcribir + quemar, sin revisar.
+  limpio:      transcribir cortando silencios + quemar, sin revisar.
+  clips:       AutoClip elige los mejores momentos y arma clips verticales con subtítulos.
+
+Cuidado con el VPS (2 CPU compartidas con otros sistemas): todo se pasa a 1080p/30fps antes de procesar,
+los procesos corren con prioridad baja y con pocos hilos.
 """
 import json
 import os
@@ -34,15 +41,33 @@ LLM_BASE = os.environ.get("LLM_BASE_URL", "https://openrouter.ai/api/v1")
 LLM_MODEL = os.environ.get("LLM_MODEL", "openai/gpt-4o-mini")
 WHISPER_MODEL = os.environ.get("WHISPER_MODEL", "small")
 WHISPER_DIR = os.environ.get("WHISPER_DIR", "/models")
-FUENTE = os.environ.get("SUBTITLE_FONT", "/usr/share/fonts/truetype/noto/NotoSans-Bold.ttf")
+HILOS = os.environ.get("HILOS", "2")
+FUENTES = os.environ.get("FUENTES_DIR", "/usr/share/fonts/truetype/noto")
 MAX_MB = int(os.environ.get("MAX_INPUT_MB", "1500"))
 SEIS_HORAS = 6 * 3600
 PLATAFORMAS = {"youtube_shorts", "tiktok", "instagram_reels", "youtube_long"}
 IDIOMAS = {"es", "en", "pt", "fr", "it", "de", "auto"}
+MULETILLAS = {"eh", "ehh", "eeh", "em", "emm", "ehm", "mmm", "mm", "hmm", "ah", "am", "uh", "um"}
+PAUSA = float(os.environ.get("LIMPIO_PAUSA", "0.6"))     # silencios más largos que esto se cortan
+MARGEN = float(os.environ.get("LIMPIO_MARGEN", "0.15"))  # aire que se deja antes y después de hablar
+
+# Estilos de subtítulos (ASS). Colores en hex RGB; "caja" = fondo detrás del texto.
+ESTILOS = {
+    "clasico": {"nombre": "Clásico", "texto": "#FFFFFF", "borde": "#000000", "caja": None, "negrita": True},
+    "amarillo": {"nombre": "Amarillo", "texto": "#FFE14D", "borde": "#000000", "caja": None, "negrita": True},
+    "caja_negra": {"nombre": "Caja negra", "texto": "#FFFFFF", "borde": None, "caja": "#000000B3", "negrita": True},
+    "cns": {"nombre": "CNS (azul)", "texto": "#FFFFFF", "borde": None, "caja": "#0E82ECE6", "negrita": True},
+    "minimal": {"nombre": "Minimal", "texto": "#FFFFFF", "borde": "#000000", "caja": None, "negrita": False},
+}
+POSICIONES = {"abajo", "centro", "arriba"}
 
 if not TOKEN:
     raise SystemExit("Falta TOOLS_TOKEN")
 WORK.mkdir(parents=True, exist_ok=True)
+try:
+    os.nice(10)  # prioridad baja: el VPS atiende primero a los sistemas en producción
+except Exception:
+    pass
 
 trabajos: dict = {}
 cola: "queue.Queue[tuple[str, dict]]" = queue.Queue()
@@ -61,13 +86,45 @@ def run(cmd, cwd=None, env=None, timeout=3 * 3600):
     return r.stdout
 
 
-def descargar(url: str, destino: Path) -> Path:
+def duracion(video: Path) -> float:
+    out = run(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", str(video)])
+    try:
+        return float(out.strip())
+    except ValueError:
+        return 0.0
+
+
+def tiene_audio(video: Path) -> bool:
+    out = run(["ffprobe", "-v", "error", "-select_streams", "a", "-show_entries", "stream=index", "-of", "csv=p=0", str(video)])
+    return bool(out.strip())
+
+
+def ffmpeg_con_progreso(args, total: float, t: dict, desde: int, hasta: int, cwd=None):
+    """Corre ffmpeg leyendo su avance real (-progress) y lo lleva al rango [desde, hasta] del trabajo."""
+    cmd = ["ffmpeg", "-y", "-loglevel", "error", "-nostats", "-progress", "pipe:1", "-threads", HILOS] + args
+    p = subprocess.Popen(cmd, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    for linea in p.stdout:
+        if linea.startswith("out_time_us=") and total > 0:
+            try:
+                seg = int(linea.split("=")[1]) / 1_000_000
+                t["progreso"] = desde + int(min(1.0, seg / total) * (hasta - desde))
+            except ValueError:
+                pass
+    err = p.stderr.read()
+    if p.wait() != 0:
+        raise RuntimeError("ffmpeg falló: " + " | ".join(err.strip().splitlines()[-4:])[:600])
+    t["progreso"] = hasta
+
+
+def descargar(url: str, destino: Path, t: dict) -> Path:
     """Descarga un video de la biblioteca de Postiz (red interna) a disco."""
     if not re.match(r"^https?://", url):
         raise ValueError("La fuente tiene que ser una URL")
+    t["etapa"] = "descargando el video"
     req = urllib.request.Request(url, headers={"User-Agent": "cns-video-tools"})
     total = 0
     with urllib.request.urlopen(req, timeout=120) as r, open(destino, "wb") as f:
+        largo = int(r.headers.get("Content-Length") or 0)
         while True:
             bloque = r.read(1 << 20)
             if not bloque:
@@ -76,7 +133,35 @@ def descargar(url: str, destino: Path) -> Path:
             if total > MAX_MB * 1024 * 1024:
                 raise ValueError(f"El video supera {MAX_MB} MB")
             f.write(bloque)
+            if largo:
+                t["progreso"] = int(total / largo * 5)
     return destino
+
+
+def preparar(fuente: str, carpeta: Path, t: dict, hasta: int = 20) -> Path:
+    """Baja el video y lo pasa a 1080p, 30 fps, H.264: los videos de celular (4K, HEVC, 60 fps) son muy pesados."""
+    if es_link_de_plataforma(fuente):
+        t["etapa"] = "descargando el video"
+        entrada = carpeta / "entrada.mp4"
+        run(["yt-dlp", "-f", "bv*[height<=1080]+ba/b[height<=1080]/b", "--merge-output-format", "mp4",
+             "--no-playlist", "--max-filesize", f"{MAX_MB}M", "-o", str(entrada), fuente], timeout=3600)
+    else:
+        entrada = descargar(fuente, carpeta / "entrada.mp4", t)
+    if not tiene_audio(entrada):
+        raise RuntimeError("El video no tiene sonido: no hay nada para transcribir")
+    t["etapa"] = "preparando el video"
+    total = duracion(entrada)
+    t["duracion"] = round(total, 1)
+    base = carpeta / "preparado.mp4"
+    ffmpeg_con_progreso(
+        ["-i", str(entrada),
+         "-vf", "scale='if(gte(iw,ih),min(1920,iw),-2)':'if(gte(iw,ih),-2,min(1920,ih))',fps=30,format=yuv420p",
+         "-c:v", "libx264", "-preset", "veryfast", "-crf", "21",
+         "-c:a", "aac", "-b:a", "160k", "-ac", "2", "-movflags", "+faststart", str(base)],
+        total, t, 5, hasta,
+    )
+    entrada.unlink(missing_ok=True)
+    return base
 
 
 def es_link_de_plataforma(url: str) -> bool:
@@ -84,104 +169,71 @@ def es_link_de_plataforma(url: str) -> bool:
 
 
 def srt_tiempo(s: float) -> str:
-    ms = int(round(s * 1000))
+    ms = int(round(max(0.0, s) * 1000))
     h, ms = divmod(ms, 3600_000)
     m, ms = divmod(ms, 60_000)
     seg, ms = divmod(ms, 1000)
     return f"{h:02}:{m:02}:{seg:02},{ms:03}"
 
 
-def transcribir(video: Path, srt: Path, idioma: str, t: dict):
-    global _whisper
-    from faster_whisper import WhisperModel
+def srt_a_segundos(s: str) -> float:
+    h, m, rest = s.strip().replace(".", ",").split(":")
+    seg, ms = rest.split(",")
+    return int(h) * 3600 + int(m) * 60 + int(seg) + int(ms) / 1000
 
-    if _whisper is None:
-        t["etapa"] = "cargando Whisper"
-        _whisper = WhisperModel(WHISPER_MODEL, device="cpu", compute_type="int8", download_root=WHISPER_DIR)
-    t["etapa"] = "transcribiendo el audio"
-    segmentos, info = _whisper.transcribe(
-        str(video), language=None if idioma == "auto" else idioma, vad_filter=True, beam_size=1
+
+def escribir_srt(cues: list, destino: Path):
+    destino.write_text(
+        "\n".join(f"{i}\n{srt_tiempo(c['inicio'])} --> {srt_tiempo(c['fin'])}\n{c['texto']}\n"
+                  for i, c in enumerate(cues, 1)),
+        encoding="utf-8",
     )
-    lineas = []
-    for i, s in enumerate(segmentos, 1):
-        texto = s.text.strip()
+
+
+def leer_srt(archivo: Path) -> list:
+    cues = []
+    for bloque in re.split(r"\n\s*\n", archivo.read_text(encoding="utf-8").replace("\r\n", "\n").strip()):
+        lineas = [l for l in bloque.split("\n") if l.strip()]
+        tiempos = next((l for l in lineas if "-->" in l), None)
+        if not tiempos:
+            continue
+        a, b = tiempos.split("-->")
+        texto = " ".join(lineas[lineas.index(tiempos) + 1:]).strip()
         if texto:
-            lineas.append(f"{i}\n{srt_tiempo(s.start)} --> {srt_tiempo(s.end)}\n{texto}\n")
-        if info.duration:
-            t["progreso"] = min(60, int(s.end / info.duration * 60))
-    if not lineas:
-        raise RuntimeError("No se detectó voz en el video")
-    srt.write_text("\n".join(lineas), encoding="utf-8")
+            cues.append({"inicio": round(srt_a_segundos(a), 3), "fin": round(srt_a_segundos(b), 3), "texto": texto})
+    return cues
 
 
-def quemar_subtitulos(video: Path, crudo: Path, carpeta: Path, traducir: str, t: dict, nombre: str) -> Path:
-    """Corrige (y traduce si se pide) los subtítulos con el LLM y los quema en el video."""
-    t["etapa"] = "corrigiendo los subtítulos con IA"
-    t["progreso"] = max(t.get("progreso") or 0, 65)
-    final = carpeta / "final.srt"
-    cmd = ["videocaptioner", "subtitle", str(crudo), "-o", str(final), "--format", "srt",
-           "--api-key", LLM_KEY, "--api-base", LLM_BASE, "--model", LLM_MODEL]
-    if traducir:
-        cmd += ["--translator", "llm", "--target-language", traducir, "--layout", "target-only"]
-    try:
-        run(cmd, timeout=1800)
-    except Exception as e:  # si la IA falla, seguimos con lo que transcribió Whisper
-        log("optimización falló, uso la transcripción cruda:", e)
-        shutil.copy(crudo, final)
-
-    t["etapa"] = "quemando los subtítulos en el video"
-    t["progreso"] = max(t.get("progreso") or 0, 80)
-    salida = carpeta / nombre
-    run(["videocaptioner", "synthesize", str(video), "-s", str(final), "--subtitle-mode", "hard",
-         "--quality", "high", "--render-mode", "ass", "--style", "cns", "--font-file", FUENTE,
-         "-o", str(salida)], timeout=3 * 3600)
-    if not salida.exists():
-        raise RuntimeError("VideoCaptioner no generó el video")
-    return salida
-
-
-def tool_subtitulos(carpeta: Path, fuente: str, op: dict, t: dict) -> list:
-    idioma = op.get("idioma") if op.get("idioma") in IDIOMAS else "es"
-    traducir = str(op.get("traducir_a") or "").strip()
-    t["etapa"] = "descargando el video"
-    video = descargar(fuente, carpeta / "entrada.mp4")
-    crudo = carpeta / "crudo.srt"
-    transcribir(video, crudo, idioma, t)
-    return [quemar_subtitulos(video, crudo, carpeta, traducir, t, "subtitulado.mp4").name]
-
-
-# --- Video limpio: sacar silencios y muletillas, y subtitular ---------------------------------
-MULETILLAS = {"eh", "ehh", "eeh", "em", "emm", "ehm", "mmm", "mm", "hmm", "ah", "am", "uh", "um"}
-PAUSA = float(os.environ.get("LIMPIO_PAUSA", "0.6"))     # silencios más largos que esto se cortan
-MARGEN = float(os.environ.get("LIMPIO_MARGEN", "0.15"))  # aire que se deja antes y después de hablar
-
-
-def _palabras(video: Path, idioma: str, t: dict):
+def palabras_whisper(video: Path, idioma: str, t: dict, desde: int, hasta: int):
     global _whisper
     from faster_whisper import WhisperModel
 
     if _whisper is None:
         t["etapa"] = "cargando Whisper"
-        _whisper = WhisperModel(WHISPER_MODEL, device="cpu", compute_type="int8", download_root=WHISPER_DIR)
+        _whisper = WhisperModel(WHISPER_MODEL, device="cpu", compute_type="int8",
+                                cpu_threads=int(HILOS), download_root=WHISPER_DIR)
     t["etapa"] = "transcribiendo el audio"
     segmentos, info = _whisper.transcribe(
-        str(video), language=None if idioma == "auto" else idioma, word_timestamps=True, beam_size=1
+        str(video), language=None if idioma == "auto" else idioma, word_timestamps=True,
+        vad_filter=True, beam_size=1,
     )
     palabras = []
     for s in segmentos:
         for w in s.words or []:
             palabras.append((float(w.start), float(w.end), w.word.strip()))
         if info.duration:
-            t["progreso"] = min(45, int(s.end / info.duration * 45))
+            t["progreso"] = desde + int(min(1.0, s.end / info.duration) * (hasta - desde))
+    if not palabras:
+        raise RuntimeError("No se detectó voz en el video")
     return palabras, float(info.duration or 0)
 
 
-def _tramos(palabras, duracion):
-    """Tramos del video original que se conservan: donde se habla, sin pausas largas ni muletillas."""
+def tramos_sin_silencios(palabras, total):
+    """Tramos del video que se conservan: donde se habla, sin pausas largas ni muletillas."""
     utiles = [p for p in palabras if re.sub(r"[^\wáéíóúñü]", "", p[2].lower()) not in MULETILLAS]
     tramos = []
     for ini, fin, _ in utiles:
-        a, b = max(0.0, ini - MARGEN), min(duracion or fin + MARGEN, fin + MARGEN)
+        a, b = max(0.0, ini - MARGEN), min(total or fin + MARGEN, fin + MARGEN)
         if tramos and a - tramos[-1][1] <= PAUSA - 2 * MARGEN:
             tramos[-1][1] = max(tramos[-1][1], b)
         else:
@@ -189,8 +241,8 @@ def _tramos(palabras, duracion):
     return utiles, [(a, b) for a, b in tramos if b - a > 0.05]
 
 
-def _srt_desde_palabras(utiles, tramos, destino: Path):
-    """Subtítulos en la línea de tiempo del video ya cortado (bloques cortos, de hasta 7 palabras)."""
+def cues_desde_palabras(utiles, tramos):
+    """Subtítulos en la línea de tiempo del video (ya cortado si corresponde): bloques de hasta 7 palabras."""
     inicios, acumulado = [], 0.0
     for a, b in tramos:
         inicios.append(acumulado)
@@ -214,71 +266,183 @@ def _srt_desde_palabras(utiles, tramos, destino: Path):
             actual = []
     if actual:
         bloques.append(actual)
-    lineas = []
-    for i, b in enumerate(bloques, 1):
-        lineas.append(f"{i}\n{srt_tiempo(b[0][0])} --> {srt_tiempo(b[-1][1])}\n{' '.join(p[2] for p in b)}\n")
-    destino.write_text("\n".join(lineas), encoding="utf-8")
-    return acumulado
+    return [{"inicio": round(b[0][0], 3), "fin": round(b[-1][1], 3), "texto": " ".join(p[2] for p in b)} for b in bloques]
 
 
-def tool_limpio(carpeta: Path, fuente: str, op: dict, t: dict) -> list:
-    idioma = op.get("idioma") if op.get("idioma") in IDIOMAS else "es"
-    t["etapa"] = "descargando el video"
-    video = descargar(fuente, carpeta / "entrada.mp4")
-    palabras, duracion = _palabras(video, idioma, t)
-    if not palabras:
-        raise RuntimeError("No se detectó voz en el video")
-    t["texto"] = " ".join(p[2] for p in palabras)[:8000]
+def corregir_con_ia(cues: list, carpeta: Path, traducir: str, t: dict) -> list:
+    """VideoCaptioner corrige (y traduce si se pide) el texto con el LLM, sin cambiar los cortes."""
+    t["etapa"] = "corrigiendo los subtítulos con IA"
+    entrada, salida = carpeta / "crudo.srt", carpeta / "corregido.srt"
+    escribir_srt(cues, entrada)
+    cmd = ["videocaptioner", "subtitle", str(entrada), "-o", str(salida), "--format", "srt", "--no-split",
+           "--api-key", LLM_KEY, "--api-base", LLM_BASE, "--model", LLM_MODEL]
+    if traducir:
+        cmd += ["--translator", "llm", "--target-language", traducir, "--layout", "target-only"]
+    try:
+        run(["nice", "-n", "5"] + cmd, timeout=1800)
+        nuevos = leer_srt(salida)
+        if nuevos:
+            return nuevos
+    except Exception as e:  # si la IA falla, quedan los subtítulos de Whisper
+        log("corrección con IA falló, uso la transcripción:", e)
+    return cues
 
-    cortar = str(op.get("cortar_silencios", "true")).lower() not in ("false", "0", "no")
-    if cortar:
-        utiles, tramos = _tramos(palabras, duracion)
+
+def ass_color(hexa: str) -> str:
+    """#RRGGBB[AA] -> &HAABBGGRR (en ASS el alfa va invertido: 00 = opaco)."""
+    h = hexa.lstrip("#")
+    r, g, b = h[0:2], h[2:4], h[4:6]
+    alfa = 255 - int(h[6:8], 16) if len(h) == 8 else 0
+    return f"&H{alfa:02X}{b}{g}{r}".upper()
+
+
+def escribir_ass(cues: list, estilo: str, posicion: str, ancho: int, alto: int, destino: Path):
+    e = ESTILOS.get(estilo) or ESTILOS["clasico"]
+    vertical = alto >= ancho
+    tam = round(alto * (0.042 if vertical else 0.062))
+    margen_v = round(alto * (0.16 if vertical else 0.08))
+    alineacion = {"abajo": 2, "centro": 5, "arriba": 8}.get(posicion, 2)
+    if e["caja"]:
+        borde_estilo, borde, sombra = 3, max(6, round(tam * 0.28)), 0
+        color_borde = ass_color(e["caja"])
+        color_fondo = ass_color(e["caja"])
     else:
-        utiles, tramos = palabras, [(0.0, duracion)]
-    if not tramos:
-        raise RuntimeError("No quedó nada después de sacar los silencios")
-    crudo = carpeta / "crudo.srt"
-    final_dur = _srt_desde_palabras(utiles, tramos, crudo)
+        borde_estilo, borde, sombra = 1, max(2, round(tam * 0.09)), 0
+        color_borde = ass_color(e["borde"] or "#000000")
+        color_fondo = "&H80000000"
 
-    recortado = video
-    sobra_borde = tramos[0][0] > 0.3 or duracion - tramos[-1][1] > 0.3
-    if cortar and (len(tramos) > 1 or sobra_borde):
+    def tiempo(s):
+        cs = int(round(max(0.0, s) * 100))
+        h, cs = divmod(cs, 360000)
+        m, cs = divmod(cs, 6000)
+        seg, cs = divmod(cs, 100)
+        return f"{h}:{m:02}:{seg:02}.{cs:02}"
+
+    def limpiar(texto):
+        return texto.replace("\\", "").replace("{", "(").replace("}", ")").replace("\n", " ")
+
+    lineas = [
+        "[Script Info]", "ScriptType: v4.00+", f"PlayResX: {ancho}", f"PlayResY: {alto}", "WrapStyle: 0",
+        "ScaledBorderAndShadow: yes", "",
+        "[V4+ Styles]",
+        "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, "
+        "Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, "
+        "MarginR, MarginV, Encoding",
+        f"Style: CNS,Noto Sans,{tam},{ass_color(e['texto'])},{ass_color(e['texto'])},{color_borde},{color_fondo},"
+        f"{-1 if e['negrita'] else 0},0,0,0,100,100,0,0,{borde_estilo},{borde},{sombra},{alineacion},"
+        f"{round(ancho * 0.08)},{round(ancho * 0.08)},{margen_v},1",
+        "", "[Events]", "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text",
+    ]
+    for c in cues:
+        if c.get("texto", "").strip() and c["fin"] > c["inicio"]:
+            lineas.append(f"Dialogue: 0,{tiempo(c['inicio'])},{tiempo(c['fin'])},CNS,,0,0,0,,{limpiar(c['texto'].strip())}")
+    destino.write_text("\n".join(lineas) + "\n", encoding="utf-8")
+
+
+def dimensiones(video: Path):
+    out = run(["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=width,height",
+               "-of", "csv=p=0:s=x", str(video)]).strip()
+    a, b = out.split("x")[:2]
+    return int(a), int(b)
+
+
+def quemar(base: Path, cues: list, estilo: str, posicion: str, carpeta: Path, t: dict, nombre: str,
+           desde: int, hasta: int) -> str:
+    t["etapa"] = "poniendo los subtítulos en el video"
+    ancho, alto = dimensiones(base)
+    escribir_ass(cues, estilo, posicion, ancho, alto, carpeta / "subs.ass")
+    ffmpeg_con_progreso(
+        ["-i", str(base), "-vf", f"ass=subs.ass:fontsdir={FUENTES}", "-c:v", "libx264", "-preset", "veryfast",
+         "-crf", "21", "-c:a", "copy", "-movflags", "+faststart", nombre],
+        duracion(base), t, desde, hasta, cwd=str(carpeta),
+    )
+    return nombre
+
+
+def preparar_y_transcribir(carpeta: Path, fuente: str, op: dict, t: dict, cortar: bool, hasta: int) -> list:
+    """Deja en la carpeta 'base.mp4' (preparado y, si corresponde, sin silencios) y devuelve los subtítulos."""
+    idioma = op.get("idioma") if op.get("idioma") in IDIOMAS else "es"
+    traducir = str(op.get("traducir_a") or "").strip()
+    tramo = hasta / 100
+    preparado = preparar(fuente, carpeta, t, hasta=int(20 * tramo))
+    palabras, total = palabras_whisper(preparado, idioma, t, int(20 * tramo), int(60 * tramo))
+    t["texto"] = " ".join(p[2] for p in palabras)[:8000]
+    if cortar:
+        utiles, tramos = tramos_sin_silencios(palabras, total)
+        if not tramos:
+            raise RuntimeError("No quedó nada después de sacar los silencios")
+    else:
+        utiles, tramos = palabras, [(0.0, total)]
+    cues = cues_desde_palabras(utiles, tramos)
+
+    base = carpeta / "base.mp4"
+    sobra = tramos[0][0] > 0.3 or total - tramos[-1][1] > 0.3
+    if cortar and (len(tramos) > 1 or sobra):
         t["etapa"] = "cortando silencios y pausas"
-        t["progreso"] = 50
         expr = "+".join(f"between(t,{a:.3f},{b:.3f})" for a, b in tramos)
         (carpeta / "filtro.txt").write_text(
             f"[0:v]select='{expr}',setpts=N/FRAME_RATE/TB[v];[0:a]aselect='{expr}',asetpts=N/SR/TB[a]",
             encoding="utf-8",
         )
-        recortado = carpeta / "recortado.mp4"
-        run(["ffmpeg", "-y", "-loglevel", "error", "-i", str(video), "-filter_complex_script",
-             str(carpeta / "filtro.txt"), "-map", "[v]", "-map", "[a]", "-c:v", "libx264", "-preset", "veryfast",
-             "-crf", "21", "-c:a", "aac", "-b:a", "160k", "-movflags", "+faststart", str(recortado)],
-            timeout=3 * 3600)
+        ffmpeg_con_progreso(
+            ["-i", str(preparado), "-filter_complex_script", str(carpeta / "filtro.txt"), "-map", "[v]",
+             "-map", "[a]", "-c:v", "libx264", "-preset", "veryfast", "-crf", "21", "-c:a", "aac", "-b:a", "160k",
+             "-movflags", "+faststart", str(base)],
+            total, t, int(60 * tramo), int(80 * tramo),
+        )
+        preparado.unlink(missing_ok=True)
+        t["detalle"] = {"duracion_original": round(total, 1), "duracion_final": round(sum(b - a for a, b in tramos), 1)}
+    else:
+        preparado.rename(base)
+    cues = corregir_con_ia(cues, carpeta, traducir, t)
+    t["progreso"] = hasta
+    return cues
 
-    t["detalle"] = {"duracion_original": round(duracion, 1), "duracion_final": round(final_dur, 1)}
-    return [quemar_subtitulos(recortado, crudo, carpeta, "", t, "limpio.mp4").name]
+
+def tool_transcribir(carpeta: Path, fuente: str, op: dict, t: dict) -> list:
+    cortar = str(op.get("cortar_silencios", "false")).lower() in ("true", "1", "si", "sí")
+    t["cues"] = preparar_y_transcribir(carpeta, fuente, op, t, cortar, 100)
+    t["conservar"] = ["base.mp4"]
+    return []
+
+
+def tool_quemar(carpeta: Path, fuente: str, op: dict, t: dict) -> list:
+    base_job = str(op.get("base_job") or "")
+    if not re.match(r"^[0-9a-f-]{36}$", base_job) or not (WORK / base_job / "base.mp4").exists():
+        raise RuntimeError("El video preparado ya no está (pasaron más de 6 horas): volvé a generarlo")
+    cues = [c for c in (op.get("cues") or []) if isinstance(c, dict)]
+    cues = [{"inicio": float(c.get("inicio", 0)), "fin": float(c.get("fin", 0)), "texto": str(c.get("texto", ""))[:300]}
+            for c in cues][:2000]
+    base = carpeta / "base.mp4"
+    shutil.copy(WORK / base_job / "base.mp4", base)
+    return [quemar(base, cues, op.get("estilo") or "clasico", op.get("posicion") or "abajo", carpeta, t,
+                   "subtitulado.mp4", 0, 100)]
+
+
+def tool_subtitulos(carpeta: Path, fuente: str, op: dict, t: dict) -> list:
+    cues = preparar_y_transcribir(carpeta, fuente, op, t, False, 70)
+    return [quemar(carpeta / "base.mp4", cues, op.get("estilo") or "clasico", op.get("posicion") or "abajo",
+                   carpeta, t, "subtitulado.mp4", 70, 100)]
+
+
+def tool_limpio(carpeta: Path, fuente: str, op: dict, t: dict) -> list:
+    cortar = str(op.get("cortar_silencios", "true")).lower() not in ("false", "0", "no")
+    cues = preparar_y_transcribir(carpeta, fuente, op, t, cortar, 70)
+    return [quemar(carpeta / "base.mp4", cues, op.get("estilo") or "clasico", op.get("posicion") or "abajo",
+                   carpeta, t, "limpio.mp4", 70, 100)]
 
 
 def tool_clips(carpeta: Path, fuente: str, op: dict, t: dict) -> list:
     plataforma = op.get("plataforma") if op.get("plataforma") in PLATAFORMAS else "youtube_shorts"
     maximo = max(1, min(int(op.get("maximo") or 3), 5))
-    t["etapa"] = "descargando el video"
-    video = carpeta / "entrada.mp4"
-    if es_link_de_plataforma(fuente):
-        run(["yt-dlp", "-f", "bv*[height<=1080]+ba/b[height<=1080]/b", "--merge-output-format", "mp4",
-             "--no-playlist", "--max-filesize", f"{MAX_MB}M", "-o", str(video), fuente], timeout=3600)
-    else:
-        descargar(fuente, video)
-    origen = str(video)
+    idioma = op.get("idioma") if op.get("idioma") in IDIOMAS else "es"
+    video = preparar(fuente, carpeta, t, hasta=15)
 
     # Subtítulos con nuestro Whisper: AutoClip los usa en vez de bajar su propio modelo
-    idioma = op.get("idioma") if op.get("idioma") in IDIOMAS else "es"
-    srt = carpeta / "entrada.srt"
-    transcribir(video, srt, idioma, t)
+    palabras, total = palabras_whisper(video, idioma, t, 15, 40)
+    escribir_srt(cues_desde_palabras(palabras, [(0.0, total)]), carpeta / "entrada.srt")
 
-    t["etapa"] = "buscando los mejores momentos (puede tardar)"
-    t["progreso"] = 65
+    t["etapa"] = "buscando los mejores momentos y armando los clips"
     env = dict(os.environ)
     env.update({
         "AUTOCLIP_DATA_DIR": str(carpeta / "autoclip"),
@@ -292,25 +456,32 @@ def tool_clips(carpeta: Path, fuente: str, op: dict, t: dict) -> list:
         "TMPDIR": str(carpeta / "tmp"),
     })
     (carpeta / "tmp").mkdir(exist_ok=True)
-    cmd = ["autoclip", "produce", origen, "--srt", str(srt), "--platform", plataforma, "--json",
-           "--timeout", str(3 * 3600)]
+    cmd = ["nice", "-n", "15", "autoclip", "produce", str(video), "--srt", str(carpeta / "entrada.srt"),
+           "--platform", plataforma, "--json", "--timeout", str(3 * 3600)]
     # Sin indicación, AutoClip a veces toma una charla con poca imagen como si fuera un video de juegos
     instruccion = str(op.get("instruccion") or "").strip() or (
         "Es una charla, entrevista o contenido de un negocio (no es un video de juegos). "
         "Buscá los momentos más útiles, claros o llamativos para redes."
     )
     cmd += ["--instruction", instruccion[:500]]
-    r = subprocess.run(cmd, cwd=str(carpeta), env=env, capture_output=True, text=True, timeout=4 * 3600)
+    # AutoClip no informa avance: se estima por el tiempo (unos 2 minutos por minuto de video)
+    estimado = max(60.0, total * 2.0)
+    inicio = time.time()
+    p = subprocess.Popen(cmd, cwd=str(carpeta), env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    while p.poll() is None:
+        t["progreso"] = 40 + int(min(0.95, (time.time() - inicio) / estimado) * 55)
+        time.sleep(2)
+    stdout, stderr = p.communicate()
     try:
-        datos = json.loads(r.stdout[r.stdout.index("{"):])
+        datos = json.loads(stdout[stdout.index("{"):])
     except Exception:
-        raise RuntimeError("AutoClip no respondió: " + " | ".join((r.stderr or r.stdout or "").strip().splitlines()[-4:])[:600])
+        raise RuntimeError("AutoClip no respondió: " + " | ".join((stderr or stdout or "").strip().splitlines()[-4:])[:600])
     if not datos.get("ok"):
         detalle = datos.get("error") or (datos.get("analysis") or {}).get("error") or datos.get("stage")
         raise RuntimeError(f"AutoClip falló: {detalle}")
 
-    # Buscar los videos generados (rutas en el JSON o, si no, los .mp4 del proyecto)
     rutas = []
+
     def juntar(x):
         if isinstance(x, dict):
             for v in x.values():
@@ -320,12 +491,13 @@ def tool_clips(carpeta: Path, fuente: str, op: dict, t: dict) -> list:
                 juntar(v)
         elif isinstance(x, str) and x.lower().endswith(".mp4") and Path(x).exists():
             rutas.append(Path(x))
+
     juntar(datos)
     if not rutas:
-        rutas = sorted((carpeta / "autoclip").rglob("*.mp4"), key=lambda p: p.stat().st_mtime)
-        rutas = [r for r in rutas if r.name != "entrada.mp4"]
+        rutas = sorted((carpeta / "autoclip").rglob("*.mp4"), key=lambda r: r.stat().st_mtime)
+        rutas = [r for r in rutas if r.name not in ("entrada.mp4", "preparado.mp4")]
     vistos, archivos = set(), []
-    for i, r in enumerate(rutas):
+    for r in rutas:
         if r.resolve() in vistos or len(archivos) >= maximo:
             continue
         vistos.add(r.resolve())
@@ -334,11 +506,16 @@ def tool_clips(carpeta: Path, fuente: str, op: dict, t: dict) -> list:
         archivos.append(nombre)
     if not archivos:
         raise RuntimeError("AutoClip no encontró momentos para recortar (probá con un video más largo o con charla)")
-    t["resumen"] = {k: datos.get(k) for k in ("project_id", "status", "template") if isinstance(datos, dict)}
     return archivos
 
 
-HERRAMIENTAS = {"subtitulos": tool_subtitulos, "clips": tool_clips, "limpio": tool_limpio}
+HERRAMIENTAS = {
+    "transcribir": tool_transcribir,
+    "quemar": tool_quemar,
+    "subtitulos": tool_subtitulos,
+    "limpio": tool_limpio,
+    "clips": tool_clips,
+}
 
 
 def trabajador():
@@ -350,7 +527,7 @@ def trabajador():
         try:
             carpeta = WORK / jid
             carpeta.mkdir(parents=True, exist_ok=True)
-            t["archivos"] = HERRAMIENTAS[pedido["tool"]](carpeta, pedido["source"], pedido.get("options") or {}, t)
+            t["archivos"] = HERRAMIENTAS[pedido["tool"]](carpeta, pedido.get("source") or "", pedido.get("options") or {}, t)
             t["estado"], t["progreso"], t["etapa"] = "listo", 100, "listo"
             log(jid, pedido["tool"], "listo en", int(time.time() - inicio), "s")
         except Exception as e:
@@ -358,10 +535,11 @@ def trabajador():
             log(jid, pedido["tool"], "error:", e)
             traceback.print_exc()
         finally:
-            # liberar espacio: dejar solo los resultados
+            # liberar espacio: dejar solo los resultados (y el video preparado si hay que revisar)
             carpeta = WORK / jid
+            dejar = set(t.get("archivos") or []) | set(t.get("conservar") or [])
             for p in carpeta.iterdir() if carpeta.exists() else []:
-                if p.name not in (t.get("archivos") or []):
+                if p.name not in dejar:
                     shutil.rmtree(p, ignore_errors=True) if p.is_dir() else p.unlink(missing_ok=True)
             cola.task_done()
 
@@ -374,6 +552,13 @@ def limpiador():
             if ahora - t["creado"] > SEIS_HORAS:
                 shutil.rmtree(WORK / jid, ignore_errors=True)
                 trabajos.pop(jid, None)
+        # restos de reinicios anteriores
+        for d in WORK.iterdir():
+            if d.is_dir() and d.name not in trabajos and ahora - d.stat().st_mtime > SEIS_HORAS:
+                shutil.rmtree(d, ignore_errors=True)
+
+
+CAMPOS = ("estado", "etapa", "progreso", "error", "archivos", "texto", "detalle", "cues", "duracion")
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -405,10 +590,13 @@ class Handler(BaseHTTPRequestHandler):
             return
         if self.headers.get("x-tools-token") != TOKEN:
             return self._json(401, {"error": "No autorizado"})
+        if self.path == "/estilos":
+            return self._json(200, {"estilos": [{"id": k, **v} for k, v in ESTILOS.items()],
+                                    "posiciones": sorted(POSICIONES)})
         m = re.match(r"^/jobs/([0-9a-f-]{36})$", self.path)
         if m and m.group(1) in trabajos:
             t = trabajos[m.group(1)]
-            return self._json(200, {k: t.get(k) for k in ("estado", "etapa", "progreso", "error", "archivos", "resumen", "texto", "detalle")})
+            return self._json(200, {k: t.get(k) for k in CAMPOS})
         return self._json(404, {"error": "No existe"})
 
     def do_POST(self):
@@ -418,14 +606,14 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(404, {"error": "No existe"})
         try:
             largo = int(self.headers.get("Content-Length") or 0)
-            if largo > 100_000:
+            if largo > 2_000_000:
                 return self._json(413, {"error": "Pedido demasiado grande"})
             pedido = json.loads(self.rfile.read(largo) or b"{}")
         except Exception:
             return self._json(400, {"error": "JSON inválido"})
         if pedido.get("tool") not in HERRAMIENTAS:
             return self._json(400, {"error": "Herramienta desconocida"})
-        if not re.match(r"^https?://", str(pedido.get("source") or "")):
+        if pedido["tool"] != "quemar" and not re.match(r"^https?://", str(pedido.get("source") or "")):
             return self._json(400, {"error": "Falta el video"})
         if cola.qsize() >= 5:
             return self._json(429, {"error": "Hay muchos videos en cola, probá en unos minutos"})
@@ -438,5 +626,5 @@ class Handler(BaseHTTPRequestHandler):
 if __name__ == "__main__":
     threading.Thread(target=trabajador, daemon=True).start()
     threading.Thread(target=limpiador, daemon=True).start()
-    log(f"escuchando en :{PORT} (whisper {WHISPER_MODEL}, modelo {LLM_MODEL})")
+    log(f"escuchando en :{PORT} (whisper {WHISPER_MODEL}, {HILOS} hilos, modelo {LLM_MODEL})")
     ThreadingHTTPServer(("0.0.0.0", PORT), Handler).serve_forever()

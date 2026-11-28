@@ -14,7 +14,7 @@ export const MenuItem: FC<{
   const isActive = path !== '#' && currentPath.indexOf(path) === 0;
 
   const className = clsx(
-    'group mx-auto box-border flex w-full max-w-[56px] flex-col items-center justify-center gap-[2px] rounded-[12px] px-[4px] py-[8px] text-center font-[600] transition-colors hover:bg-boxFocused hover:text-textItemFocused',
+    'group mx-auto box-border flex w-full max-w-[72px] flex-col items-center justify-center gap-[3px] rounded-[12px] px-[4px] py-[8px] text-center font-[600] transition-colors hover:bg-boxFocused hover:text-textItemFocused',
     'minCustom:h-[54px] custom:h-[44px]',
     isActive ? 'bg-boxFocused text-textItemFocused' : 'text-textItemBlur'
   );
@@ -24,7 +24,7 @@ export const MenuItem: FC<{
       <div className="flex w-full origin-center items-center justify-center custom:scale-90">
         {icon}
       </div>
-      <div className="w-full text-center leading-[1.1] custom:text-[9px] minCustom:text-[10px]">
+      <div className="w-full text-center leading-[1.15] break-words custom:text-[9px] minCustom:text-[10px]">
         {label}
       </div>
     </>

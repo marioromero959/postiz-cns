@@ -1,8 +1,8 @@
 'use client';
 
-// CNS: Biblioteca de medios como sección propia: ver, subir, editar y eliminar, y pasar los videos
-// por las herramientas (subtítulos con VideoCaptioner, clips con subtítulos con AutoClip) en segundo plano.
-import { FC, useCallback, useEffect, useRef, useState } from 'react';
+// CNS: Biblioteca de medios: ver, subir, editar y eliminar; subtítulos (con estilos y revisión), clips y
+// "Editar y publicar" (video sin silencios + subtítulos + un borrador por red). Todo con avance real.
+import { CSSProperties, FC, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import useSWR from 'swr';
 import { useFetch } from '@gitroom/helpers/utils/custom.fetch';
 import { useToaster } from '@gitroom/react/toaster/toaster';
@@ -17,28 +17,52 @@ interface Medio {
   thumbnail?: string | null;
   path: string;
   createdAt?: string;
-  fileSize?: number;
 }
-
-interface Trabajo {
-  jobId: string;
-  tipo: 'subtitulos' | 'autoclip' | 'automatico';
-  nombre: string;
-  inicio: number;
-}
-
-const CLAVE_TRABAJOS = 'cns-biblioteca-trabajos';
-const CLAVE_AL_SUBIR = 'cns-biblioteca-al-subir';
 
 interface Cuenta {
   id: string;
   nombre: string;
   redes: { id: string; nombre: string; red: string; reconectar: boolean }[];
 }
+
+interface Estilo {
+  id: string;
+  nombre: string;
+  texto: string;
+  borde: string | null;
+  caja: string | null;
+  negrita: boolean;
+}
+
+interface Subtitulo {
+  inicio: number;
+  fin: number;
+  texto: string;
+}
+
+type Tipo = 'subtitulos' | 'limpio' | 'automatico' | 'clips';
+
+interface EstadoTrabajo {
+  tipo: Tipo;
+  estado: 'procesando' | 'revisar' | 'listo' | 'error';
+  etapa: string;
+  progreso: number;
+  error?: string;
+  nombre: string;
+  cues?: Subtitulo[];
+  opciones?: any;
+  borradores?: number;
+  medios?: { id: string; path: string }[];
+  detalle?: { duracion_original?: number; duracion_final?: number };
+}
+
 interface AlSubir {
-  modo: 'nada' | 'clips' | 'automatico';
+  modo: 'nada' | 'automatico' | 'clips';
   cuenta: string;
 }
+
+const CLAVE_TRABAJOS = 'cns-biblioteca-trabajos-v2';
+const CLAVE_AL_SUBIR = 'cns-biblioteca-al-subir';
 
 const leer = <T,>(clave: string, defecto: T): T => {
   try {
@@ -56,19 +80,87 @@ const guardar = (clave: string, valor: unknown) => {
 
 const esVideo = (path: string) => /\.(mp4|mov|webm|m4v)(\?|$)/i.test(path || '');
 const nombreDe = (m: Medio) => m.originalName || m.name;
-const tamano = (b?: number) =>
-  !b ? '' : b > 1024 * 1024 ? `${(b / 1024 / 1024).toFixed(1)} MB` : `${Math.max(1, Math.round(b / 1024))} KB`;
 const fecha = (d?: string) =>
   d ? new Date(d).toLocaleDateString('es-AR', { day: '2-digit', month: '2-digit', year: 'numeric' }) : '';
+const TITULOS: Record<Tipo, string> = {
+  subtitulos: 'Subtítulos',
+  limpio: 'Video limpio',
+  automatico: 'Editar y publicar',
+  clips: 'Clips',
+};
 
-const claseCampo =
-  'w-full bg-newBgColorInner border border-newTableBorder rounded-[8px] text-newTextColor px-[12px] py-[10px] outline-none focus:border-[#612BD3]';
+const campo =
+  'w-full bg-newBgColorInner border border-newTableBorder rounded-[8px] text-newTextColor px-[12px] py-[9px] outline-none focus:border-[#0E82EC]';
 const boton =
-  'h-[36px] px-[12px] rounded-[8px] text-[13px] flex items-center justify-center gap-[6px] border border-newTableBorder hover:bg-newBgColorInner transition-colors disabled:opacity-50';
+  'h-[34px] px-[10px] rounded-[8px] text-[13px] flex items-center justify-center gap-[6px] border border-newTableBorder hover:border-[#0E82EC] hover:text-[#0E82EC] transition-colors disabled:opacity-50';
 const botonPrincipal =
-  'h-[40px] px-[18px] rounded-[8px] text-[14px] text-white bg-[#612BD3] hover:opacity-90 flex items-center gap-[8px] disabled:opacity-60';
+  'h-[38px] px-[16px] rounded-[8px] text-[14px] font-[600] text-white bg-[#0E82EC] hover:bg-[#0A67BD] flex items-center justify-center gap-[8px] transition-colors disabled:opacity-60';
 
-/** Vista previa que entra en la pantalla. */
+/** Cómo se ve el estilo, en chiquito. */
+const estiloCss = (e?: Estilo) => {
+  if (!e) return {};
+  return {
+    color: e.texto,
+    fontWeight: e.negrita ? 700 : 500,
+    background: e.caja || 'transparent',
+    padding: e.caja ? '2px 8px' : 0,
+    borderRadius: 4,
+    textShadow: e.borde
+      ? `-1.5px -1.5px 0 ${e.borde}, 1.5px -1.5px 0 ${e.borde}, -1.5px 1.5px 0 ${e.borde}, 1.5px 1.5px 0 ${e.borde}`
+      : 'none',
+  } as CSSProperties;
+};
+
+const SelectorEstilo: FC<{
+  estilos: Estilo[];
+  estilo: string;
+  posicion: string;
+  onEstilo: (v: string) => void;
+  onPosicion: (v: string) => void;
+}> = ({ estilos, estilo, posicion, onEstilo, onPosicion }) => (
+  <div className="flex flex-col gap-[8px]">
+    <span className="text-[14px]">Estilo de los subtítulos</span>
+    <div className="grid grid-cols-[repeat(auto-fill,minmax(110px,1fr))] gap-[8px]">
+      {estilos.map((e) => (
+        <button
+          type="button"
+          key={e.id}
+          onClick={() => onEstilo(e.id)}
+          className={`rounded-[8px] border-2 p-[6px] flex flex-col items-center gap-[6px] transition-colors ${
+            estilo === e.id ? 'border-[#0E82EC]' : 'border-newTableBorder hover:border-[#0E82EC]/50'
+          }`}
+        >
+          <div className="w-full h-[54px] rounded-[6px] bg-gradient-to-br from-[#334155] to-[#0f172a] flex items-end justify-center pb-[6px]">
+            <span className="text-[12px] leading-tight" style={estiloCss(e)}>
+              Así se ve
+            </span>
+          </div>
+          <span className="text-[12px]">{e.nombre}</span>
+        </button>
+      ))}
+    </div>
+    <div className="flex items-center gap-[8px] text-[13px]">
+      <span>Posición:</span>
+      {[
+        ['abajo', 'Abajo'],
+        ['centro', 'Centro'],
+        ['arriba', 'Arriba'],
+      ].map(([v, t]) => (
+        <button
+          type="button"
+          key={v}
+          onClick={() => onPosicion(v)}
+          className={`px-[10px] h-[28px] rounded-full border ${
+            posicion === v ? 'border-[#0E82EC] bg-[#0E82EC] text-white' : 'border-newTableBorder'
+          }`}
+        >
+          {t}
+        </button>
+      ))}
+    </div>
+  </div>
+);
+
 const Vista: FC<{ medio: Medio }> = ({ medio }) => (
   <div className="w-full flex justify-center items-center">
     {esVideo(medio.path) ? (
@@ -91,11 +183,11 @@ const Editar: FC<{ medio: Medio; onGuardar: (n: string, a: string) => Promise<vo
     <div className="flex flex-col gap-[14px] min-w-[min(480px,80vw)]">
       <label className="flex flex-col gap-[6px]">
         <span className="text-[14px]">Nombre</span>
-        <input className={claseCampo} value={nombre} onChange={(e) => setNombre(e.target.value)} />
+        <input className={campo} value={nombre} onChange={(e) => setNombre(e.target.value)} />
       </label>
       <label className="flex flex-col gap-[6px]">
         <span className="text-[14px]">Descripción (texto alternativo)</span>
-        <textarea className={claseCampo} rows={3} value={alt} onChange={(e) => setAlt(e.target.value)} />
+        <textarea className={campo} rows={3} value={alt} onChange={(e) => setAlt(e.target.value)} />
       </label>
       <div className="flex justify-end gap-[8px]">
         <button className={boton} onClick={cerrar}>
@@ -118,73 +210,91 @@ const Editar: FC<{ medio: Medio; onGuardar: (n: string, a: string) => Promise<vo
   );
 };
 
-const OpcionesHerramienta: FC<{
-  tipo: 'subtitulos' | 'autoclip';
-  onEmpezar: (opciones: Record<string, string>) => void;
+/** Opciones de Subtítulos y de Editar y publicar. */
+const OpcionesSubtitulos: FC<{
+  tipo: 'subtitulos' | 'automatico';
+  cuentas: Cuenta[];
+  estilos: Estilo[];
+  onEmpezar: (op: any) => void;
   cerrar: () => void;
-}> = ({ tipo, onEmpezar, cerrar }) => {
+}> = ({ tipo, cuentas, estilos, onEmpezar, cerrar }) => {
+  const [cuenta, setCuenta] = useState(cuentas[0]?.id || '');
   const [idioma, setIdioma] = useState('es');
-  const [traducir, setTraducir] = useState('');
-  const [plataforma, setPlataforma] = useState('instagram_reels');
-  const [maximo, setMaximo] = useState('3');
-  const [instruccion, setInstruccion] = useState('');
+  const [traducirA, setTraducirA] = useState('');
+  const [cortar, setCortar] = useState(true);
+  const [estilo, setEstilo] = useState('clasico');
+  const [posicion, setPosicion] = useState('abajo');
+  const [revisar, setRevisar] = useState(tipo === 'subtitulos');
+  const [indicaciones, setIndicaciones] = useState('');
+  const elegida = cuentas.find((c) => c.id === cuenta);
   return (
-    <div className="flex flex-col gap-[14px] min-w-[min(480px,80vw)]">
+    <div className="flex flex-col gap-[14px] w-[min(640px,86vw)]">
       <div className="text-[13px] opacity-70">
-        {tipo === 'autoclip'
-          ? 'Busca los mejores momentos y arma clips verticales con subtítulos. Un video de 5 minutos tarda unos 10.'
-          : 'Transcribe el audio, corrige el texto con IA y le pone los subtítulos. Un video de 5 minutos tarda unos 4.'}
+        {tipo === 'automatico'
+          ? 'Saca silencios y muletillas, pone los subtítulos y deja un borrador por cada red de la cuenta, con un texto escrito para esa red. Vos revisás y aprobás en el calendario: nada se publica solo.'
+          : 'Transcribe el audio, corrige el texto con IA y pone los subtítulos con el estilo que elijas.'}
       </div>
-      <label className="flex flex-col gap-[6px]">
-        <span className="text-[14px]">Idioma en el que se habla</span>
-        <select className={claseCampo} value={idioma} onChange={(e) => setIdioma(e.target.value)}>
-          <option value="es">Español</option>
-          <option value="en">Inglés</option>
-          <option value="pt">Portugués</option>
-          <option value="auto">Detectar solo</option>
-        </select>
-      </label>
-      {tipo === 'subtitulos' ? (
+      {tipo === 'automatico' && (
         <label className="flex flex-col gap-[6px]">
-          <span className="text-[14px]">Traducir los subtítulos a</span>
-          <select className={claseCampo} value={traducir} onChange={(e) => setTraducir(e.target.value)}>
-            <option value="">No traducir</option>
+          <span className="text-[14px]">Cuenta</span>
+          <select className={campo} value={cuenta} onChange={(e) => setCuenta(e.target.value)}>
+            {cuentas.map((c) => (
+              <option key={c.id} value={c.id}>
+                {c.nombre} ({c.redes.length} {c.redes.length === 1 ? 'red' : 'redes'})
+              </option>
+            ))}
+          </select>
+          {elegida && (
+            <span className="text-[12px] opacity-70">
+              {elegida.redes.map((r) => r.nombre + (r.reconectar ? ' (hay que reconectarla)' : '')).join(' · ')}
+            </span>
+          )}
+        </label>
+      )}
+      <div className="flex gap-[12px]">
+        <label className="flex flex-col gap-[6px] flex-1">
+          <span className="text-[14px]">Idioma en el que se habla</span>
+          <select className={campo} value={idioma} onChange={(e) => setIdioma(e.target.value)}>
+            <option value="es">Español</option>
             <option value="en">Inglés</option>
             <option value="pt">Portugués</option>
-            <option value="es">Español</option>
+            <option value="auto">Detectar solo</option>
           </select>
         </label>
-      ) : (
-        <>
-          <div className="flex gap-[12px]">
-            <label className="flex flex-col gap-[6px] flex-1">
-              <span className="text-[14px]">Para</span>
-              <select className={claseCampo} value={plataforma} onChange={(e) => setPlataforma(e.target.value)}>
-                <option value="instagram_reels">Instagram Reels</option>
-                <option value="tiktok">TikTok</option>
-                <option value="youtube_shorts">YouTube Shorts</option>
-              </select>
-            </label>
-            <label className="flex flex-col gap-[6px] w-[110px]">
-              <span className="text-[14px]">Cantidad</span>
-              <select className={claseCampo} value={maximo} onChange={(e) => setMaximo(e.target.value)}>
-                {['1', '2', '3', '4', '5'].map((n) => (
-                  <option key={n}>{n}</option>
-                ))}
-              </select>
-            </label>
-          </div>
-          <label className="flex flex-col gap-[6px]">
-            <span className="text-[14px]">¿Qué momentos buscar? (opcional)</span>
-            <textarea
-              className={claseCampo}
-              rows={2}
-              placeholder="Ej: los consejos prácticos, las frases más fuertes"
-              value={instruccion}
-              onChange={(e) => setInstruccion(e.target.value)}
-            />
+        {tipo === 'subtitulos' && (
+          <label className="flex flex-col gap-[6px] flex-1">
+            <span className="text-[14px]">Traducir a</span>
+            <select className={campo} value={traducirA} onChange={(e) => setTraducirA(e.target.value)}>
+              <option value="">No traducir</option>
+              <option value="en">Inglés</option>
+              <option value="pt">Portugués</option>
+              <option value="es">Español</option>
+            </select>
           </label>
-        </>
+        )}
+      </div>
+      {tipo === 'automatico' && (
+        <label className="flex items-center gap-[10px] text-[14px] cursor-pointer">
+          <input type="checkbox" checked={cortar} onChange={(e) => setCortar(e.target.checked)} />
+          Cortar silencios, pausas largas y muletillas (eh, em, mmm)
+        </label>
+      )}
+      <SelectorEstilo estilos={estilos} estilo={estilo} posicion={posicion} onEstilo={setEstilo} onPosicion={setPosicion} />
+      <label className="flex items-center gap-[10px] text-[14px] cursor-pointer">
+        <input type="checkbox" checked={revisar} onChange={(e) => setRevisar(e.target.checked)} />
+        Revisar y corregir los subtítulos antes de ponerlos en el video
+      </label>
+      {tipo === 'automatico' && (
+        <label className="flex flex-col gap-[6px]">
+          <span className="text-[14px]">Indicaciones para los textos de las redes (opcional)</span>
+          <textarea
+            className={campo}
+            rows={2}
+            placeholder="Ej: invitar a escribir por WhatsApp, mencionar la promo de diciembre"
+            value={indicaciones}
+            onChange={(e) => setIndicaciones(e.target.value)}
+          />
+        </label>
       )}
       <div className="flex justify-end gap-[8px]">
         <button className={boton} onClick={cerrar}>
@@ -192,12 +302,9 @@ const OpcionesHerramienta: FC<{
         </button>
         <button
           className={botonPrincipal}
+          disabled={tipo === 'automatico' && !cuenta}
           onClick={() => {
-            onEmpezar(
-              tipo === 'autoclip'
-                ? { idioma, plataforma, maximo, instruccion }
-                : { idioma, traducir_a: traducir }
-            );
+            onEmpezar({ idioma, traducirA, cortarSilencios: cortar, estilo, posicion, revisar, cuenta, indicaciones });
             cerrar();
           }}
         >
@@ -208,59 +315,50 @@ const OpcionesHerramienta: FC<{
   );
 };
 
-const EditarYPublicar: FC<{
-  cuentas: Cuenta[];
-  onEmpezar: (op: { cuenta: string; idioma: string; cortarSilencios: boolean; indicaciones: string }) => void;
-  cerrar: () => void;
-}> = ({ cuentas, onEmpezar, cerrar }) => {
-  const [cuenta, setCuenta] = useState(cuentas[0]?.id || '');
+const OpcionesClips: FC<{ onEmpezar: (op: any) => void; cerrar: () => void }> = ({ onEmpezar, cerrar }) => {
   const [idioma, setIdioma] = useState('es');
-  const [cortar, setCortar] = useState(true);
-  const [indicaciones, setIndicaciones] = useState('');
-  const elegida = cuentas.find((c) => c.id === cuenta);
+  const [plataforma, setPlataforma] = useState('instagram_reels');
+  const [maximo, setMaximo] = useState('3');
+  const [instruccion, setInstruccion] = useState('');
   return (
-    <div className="flex flex-col gap-[14px] min-w-[min(520px,82vw)]">
+    <div className="flex flex-col gap-[14px] w-[min(520px,86vw)]">
       <div className="text-[13px] opacity-70">
-        Le saca los silencios y las muletillas, le pone subtítulos y deja un borrador por cada red de la cuenta,
-        con un texto escrito para esa red. Vos revisás y aprobás en el calendario: nada se publica solo.
-        Un video de 5 minutos tarda unos 5.
+        Busca los mejores momentos y arma clips verticales con subtítulos. Un video de 5 minutos tarda unos 10.
+      </div>
+      <div className="flex gap-[12px]">
+        <label className="flex flex-col gap-[6px] flex-1">
+          <span className="text-[14px]">Para</span>
+          <select className={campo} value={plataforma} onChange={(e) => setPlataforma(e.target.value)}>
+            <option value="instagram_reels">Instagram Reels</option>
+            <option value="tiktok">TikTok</option>
+            <option value="youtube_shorts">YouTube Shorts</option>
+          </select>
+        </label>
+        <label className="flex flex-col gap-[6px] w-[110px]">
+          <span className="text-[14px]">Cantidad</span>
+          <select className={campo} value={maximo} onChange={(e) => setMaximo(e.target.value)}>
+            {['1', '2', '3', '4', '5'].map((n) => (
+              <option key={n}>{n}</option>
+            ))}
+          </select>
+        </label>
+        <label className="flex flex-col gap-[6px] w-[140px]">
+          <span className="text-[14px]">Idioma</span>
+          <select className={campo} value={idioma} onChange={(e) => setIdioma(e.target.value)}>
+            <option value="es">Español</option>
+            <option value="en">Inglés</option>
+            <option value="pt">Portugués</option>
+          </select>
+        </label>
       </div>
       <label className="flex flex-col gap-[6px]">
-        <span className="text-[14px]">Cuenta</span>
-        <select className={claseCampo} value={cuenta} onChange={(e) => setCuenta(e.target.value)}>
-          {cuentas.map((c) => (
-            <option key={c.id} value={c.id}>
-              {c.nombre} ({c.redes.length} {c.redes.length === 1 ? 'red' : 'redes'})
-            </option>
-          ))}
-        </select>
-        {elegida && (
-          <span className="text-[12px] opacity-70">
-            {elegida.redes.map((r) => r.nombre + (r.reconectar ? ' (hay que reconectarla)' : '')).join(' · ')}
-          </span>
-        )}
-      </label>
-      <label className="flex flex-col gap-[6px]">
-        <span className="text-[14px]">Idioma en el que se habla</span>
-        <select className={claseCampo} value={idioma} onChange={(e) => setIdioma(e.target.value)}>
-          <option value="es">Español</option>
-          <option value="en">Inglés</option>
-          <option value="pt">Portugués</option>
-          <option value="auto">Detectar solo</option>
-        </select>
-      </label>
-      <label className="flex items-center gap-[10px] text-[14px] cursor-pointer">
-        <input type="checkbox" checked={cortar} onChange={(e) => setCortar(e.target.checked)} />
-        Cortar silencios, pausas largas y muletillas (eh, em, mmm)
-      </label>
-      <label className="flex flex-col gap-[6px]">
-        <span className="text-[14px]">Indicaciones para los textos (opcional)</span>
+        <span className="text-[14px]">¿Qué momentos buscar? (opcional)</span>
         <textarea
-          className={claseCampo}
+          className={campo}
           rows={2}
-          placeholder="Ej: invitar a escribir por WhatsApp, mencionar la promo de diciembre"
-          value={indicaciones}
-          onChange={(e) => setIndicaciones(e.target.value)}
+          placeholder="Ej: los consejos prácticos, las frases más fuertes"
+          value={instruccion}
+          onChange={(e) => setInstruccion(e.target.value)}
         />
       </label>
       <div className="flex justify-end gap-[8px]">
@@ -269,13 +367,135 @@ const EditarYPublicar: FC<{
         </button>
         <button
           className={botonPrincipal}
-          disabled={!cuenta}
           onClick={() => {
-            onEmpezar({ cuenta, idioma, cortarSilencios: cortar, indicaciones });
+            onEmpezar({ idioma, plataforma, maximo, instruccion });
             cerrar();
           }}
         >
           Empezar
+        </button>
+      </div>
+    </div>
+  );
+};
+
+/** Editor de subtítulos: texto y tiempos de cada línea, estilo y posición. */
+const EditorSubtitulos: FC<{
+  trabajo: EstadoTrabajo;
+  estilos: Estilo[];
+  onGenerar: (cues: Subtitulo[], estilo: string, posicion: string) => Promise<void>;
+  cerrar: () => void;
+}> = ({ trabajo, estilos, onGenerar, cerrar }) => {
+  const [cues, setCues] = useState<Subtitulo[]>(trabajo.cues || []);
+  const [estilo, setEstilo] = useState(trabajo.opciones?.estilo || 'clasico');
+  const [posicion, setPosicion] = useState(trabajo.opciones?.posicion || 'abajo');
+  const [elegido, setElegido] = useState(0);
+  const [enviando, setEnviando] = useState(false);
+  const est = estilos.find((e) => e.id === estilo);
+  const cambiar = (i: number, cambio: Partial<Subtitulo>) =>
+    setCues((l) => l.map((c, j) => (j === i ? { ...c, ...cambio } : c)));
+  const fmt = (s: number) => {
+    const m = Math.floor(s / 60);
+    return `${m}:${(s - m * 60).toFixed(1).padStart(4, '0')}`;
+  };
+  return (
+    <div className="flex flex-col gap-[14px] w-[min(900px,90vw)]">
+      <div className="text-[13px] opacity-70">
+        Corregí lo que haga falta: el texto de cada línea y, si querés, cuándo empieza y termina (en segundos).
+        {trabajo.detalle?.duracion_final
+          ? ` El video quedó en ${trabajo.detalle.duracion_final} s (antes ${trabajo.detalle.duracion_original} s).`
+          : ''}
+      </div>
+      <div className="grid grid-cols-1 lg:grid-cols-[1fr_260px] gap-[16px]">
+        <div className="flex flex-col gap-[6px] max-h-[48vh] overflow-y-auto pe-[6px]">
+          {cues.map((c, i) => (
+            <div
+              key={i}
+              onClick={() => setElegido(i)}
+              className={`flex gap-[8px] items-start p-[8px] rounded-[8px] border ${
+                elegido === i ? 'border-[#0E82EC] bg-[#0E82EC]/5' : 'border-newTableBorder'
+              }`}
+            >
+              <div className="flex flex-col gap-[4px] w-[84px] shrink-0">
+                <input
+                  type="number"
+                  step="0.1"
+                  min="0"
+                  className={`${campo} !py-[4px] !px-[6px] text-[12px]`}
+                  value={c.inicio}
+                  title={fmt(c.inicio)}
+                  onChange={(e) => cambiar(i, { inicio: Number(e.target.value) })}
+                />
+                <input
+                  type="number"
+                  step="0.1"
+                  min="0"
+                  className={`${campo} !py-[4px] !px-[6px] text-[12px]`}
+                  value={c.fin}
+                  title={fmt(c.fin)}
+                  onChange={(e) => cambiar(i, { fin: Number(e.target.value) })}
+                />
+              </div>
+              <textarea
+                className={`${campo} !py-[6px] text-[14px]`}
+                rows={2}
+                value={c.texto}
+                onChange={(e) => cambiar(i, { texto: e.target.value })}
+              />
+              <div className="flex flex-col gap-[4px]">
+                <button
+                  className={`${boton} !h-[28px] !px-[8px]`}
+                  title="Agregar una línea después"
+                  onClick={() =>
+                    setCues((l) => [
+                      ...l.slice(0, i + 1),
+                      { inicio: c.fin, fin: Math.min(c.fin + 1.5, l[i + 1]?.inicio ?? c.fin + 1.5), texto: '' },
+                      ...l.slice(i + 1),
+                    ])
+                  }
+                >
+                  +
+                </button>
+                <button
+                  className={`${boton} !h-[28px] !px-[8px] text-red-400`}
+                  title="Borrar la línea"
+                  onClick={() => setCues((l) => l.filter((_, j) => j !== i))}
+                >
+                  ×
+                </button>
+              </div>
+            </div>
+          ))}
+        </div>
+        <div className="flex flex-col gap-[10px]">
+          <div className="text-[14px]">Vista previa</div>
+          <div
+            className={`relative aspect-[9/16] w-full max-w-[260px] rounded-[10px] bg-gradient-to-br from-[#334155] to-[#0f172a] flex justify-center px-[14px] ${
+              posicion === 'arriba' ? 'items-start pt-[16%]' : posicion === 'centro' ? 'items-center' : 'items-end pb-[16%]'
+            }`}
+          >
+            <span className="text-center text-[15px] leading-snug" style={estiloCss(est)}>
+              {cues[elegido]?.texto || 'Texto del subtítulo'}
+            </span>
+          </div>
+        </div>
+      </div>
+      <SelectorEstilo estilos={estilos} estilo={estilo} posicion={posicion} onEstilo={setEstilo} onPosicion={setPosicion} />
+      <div className="flex justify-end gap-[8px]">
+        <button className={boton} onClick={cerrar}>
+          Después
+        </button>
+        <button
+          className={botonPrincipal}
+          disabled={enviando || !cues.some((c) => c.texto.trim())}
+          onClick={async () => {
+            setEnviando(true);
+            await onGenerar(cues, estilo, posicion);
+            setEnviando(false);
+            cerrar();
+          }}
+        >
+          {trabajo.tipo === 'automatico' ? 'Generar video y borradores' : 'Generar video'}
         </button>
       </div>
     </div>
@@ -291,12 +511,13 @@ export const BibliotecaComponent: FC = () => {
   const [busquedaActiva, setBusquedaActiva] = useState('');
   const [subiendo, setSubiendo] = useState(false);
   const [alSubir, setAlSubir] = useState<AlSubir>({ modo: 'nada', cuenta: '' });
-  const [trabajos, setTrabajos] = useState<Trabajo[]>([]);
+  const [ids, setIds] = useState<string[]>([]);
+  const [estados, setEstados] = useState<Record<string, EstadoTrabajo>>({});
   const archivo = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     setAlSubir(leer(CLAVE_AL_SUBIR, { modo: 'nada', cuenta: '' } as AlSubir));
-    setTrabajos(leer(CLAVE_TRABAJOS, [] as Trabajo[]));
+    setIds(leer(CLAVE_TRABAJOS, [] as string[]));
   }, []);
 
   const cargar = useCallback(async () => {
@@ -308,118 +529,80 @@ export const BibliotecaComponent: FC = () => {
     `biblioteca-${page}-${busquedaActiva}`,
     cargar
   );
-
-  const { data: datosCuentas } = useSWR<{ disponible: boolean; cuentas: Cuenta[] }>(
-    'cns-cuentas',
-    async () => (await fetch('/cns/cuentas')).json()
+  const { data: datosCuentas } = useSWR<{ cuentas: Cuenta[] }>('cns-cuentas', async () =>
+    (await fetch('/cns/cuentas')).json()
+  );
+  const { data: datosEstilos } = useSWR<{ estilos: Estilo[] }>('cns-estilos', async () =>
+    (await fetch('/cns/estilos')).json()
   );
   const cuentas = datosCuentas?.cuentas || [];
+  const estilos = datosEstilos?.estilos || [];
 
-  const cambiarAlSubir = (v: AlSubir) => {
-    setAlSubir(v);
-    guardar(CLAVE_AL_SUBIR, v);
-  };
-
-  const actualizarTrabajos = useCallback((lista: Trabajo[]) => {
-    setTrabajos(lista);
+  const guardarIds = useCallback((lista: string[]) => {
+    setIds(lista);
     guardar(CLAVE_TRABAJOS, lista);
   }, []);
 
   const empezar = useCallback(
-    async (tipo: 'subtitulos' | 'autoclip', medio: Medio, opciones: Record<string, string>) => {
-      const r = await fetch('/media/generate-video/start', {
+    async (tipo: Tipo, medio: Medio, opciones: any) => {
+      const r = await fetch('/cns/trabajos', {
         method: 'POST',
-        body: JSON.stringify({
-          type: tipo,
-          output: 'vertical',
-          customParams: { video: medio.path, ...opciones },
-        }),
-      });
-      const j = await r.json().catch(() => ({}));
-      if (!r.ok || !j?.jobId) {
-        toaster.show(j?.message || 'No se pudo empezar', 'warning');
-        return;
-      }
-      const nuevo: Trabajo = { jobId: j.jobId, tipo, nombre: nombreDe(medio), inicio: Date.now() };
-      actualizarTrabajos([...leer(CLAVE_TRABAJOS, [] as Trabajo[]), nuevo]);
-      toaster.show(
-        tipo === 'autoclip' ? 'Recortando en clips. Te aviso cuando esté.' : 'Poniendo subtítulos. Te aviso cuando esté.',
-        'success'
-      );
-    },
-    []
-  );
-
-  const empezarAutomatico = useCallback(
-    async (
-      medio: Medio,
-      op: { cuenta: string; idioma: string; cortarSilencios: boolean; indicaciones: string }
-    ) => {
-      const r = await fetch('/cns/automatico', {
-        method: 'POST',
-        body: JSON.stringify({ video: medio.path, nombre: nombreDe(medio), ...op }),
+        body: JSON.stringify({ tipo, video: medio.path, nombre: nombreDe(medio), opciones }),
       });
       const j = await r.json().catch(() => ({}));
       if (!r.ok || !j?.id) {
         toaster.show(j?.message || 'No se pudo empezar', 'warning');
         return;
       }
-      const nuevo: Trabajo = { jobId: j.id, tipo: 'automatico', nombre: nombreDe(medio), inicio: Date.now() };
-      actualizarTrabajos([...leer(CLAVE_TRABAJOS, [] as Trabajo[]), nuevo]);
-      toaster.show('Editando el video. Cuando esté, vas a tener los borradores en el calendario.', 'success');
+      guardarIds([...leer(CLAVE_TRABAJOS, [] as string[]), j.id]);
+      toaster.show(`${TITULOS[tipo]}: empezó. Podés seguir el avance arriba.`, 'success');
     },
     []
   );
 
-  // Seguimiento de los trabajos en curso (sigue aunque se cierre y se vuelva a abrir la página)
+  // Avance de los trabajos (sigue aunque se cierre y se vuelva a abrir la página)
   useEffect(() => {
-    if (!trabajos.length) return;
-    const id = setInterval(async () => {
-      const lista = leer(CLAVE_TRABAJOS, [] as Trabajo[]);
-      const quedan: Trabajo[] = [];
+    if (!ids.length) return;
+    let vivo = true;
+    const consultar = async () => {
+      const quedan: string[] = [];
+      const nuevos: Record<string, EstadoTrabajo> = {};
       let hubo = false;
-      for (const t of lista) {
+      for (const id of leer(CLAVE_TRABAJOS, [] as string[])) {
         try {
-          if (t.tipo === 'automatico') {
-            const r = await fetch(`/cns/automatico/${encodeURIComponent(t.jobId)}`);
-            const s = await r.json().catch(() => ({}));
-            if (s?.estado === 'listo') {
-              hubo = true;
-              toaster.show(
-                s.borradores
-                  ? `"${t.nombre}" listo: ${s.borradores} borradores en el calendario para revisar`
-                  : `"${t.nombre}" listo: el video quedó en la biblioteca (la cuenta no tiene redes)`,
-                'success'
-              );
-            } else if (s?.estado === 'error' || r.status === 404) {
-              toaster.show(`No se pudo procesar "${t.nombre}": ${s?.error || 'se reinició el servidor'}`, 'warning');
-            } else {
-              quedan.push({ ...t, etapa: s?.etapa } as any);
-            }
-            continue;
+          const r = await fetch(`/cns/trabajos/${encodeURIComponent(id)}`);
+          if (r.status === 404) {
+            continue; // se reinició el servidor o ya pasaron 6 horas
           }
-          const r = await fetch(`/media/generate-video/job/${encodeURIComponent(t.jobId)}`);
-          const s = await r.json();
-          if (s?.status === 'completed') {
+          const s: EstadoTrabajo = await r.json();
+          if (s.estado === 'listo') {
             hubo = true;
             toaster.show(
-              t.tipo === 'autoclip' ? `Listos los clips de "${t.nombre}"` : `Listos los subtítulos de "${t.nombre}"`,
+              s.tipo === 'automatico'
+                ? `"${s.nombre}" listo: ${s.borradores || 0} borradores en el calendario para revisar`
+                : `${TITULOS[s.tipo]} de "${s.nombre}": listo, ya está en la biblioteca`,
               'success'
             );
-          } else if (s?.status === 'failed' || r.status === 404) {
-            toaster.show(`No se pudo procesar "${t.nombre}": ${s?.error || 'error'}`, 'warning');
-          } else {
-            quedan.push(t);
+            continue;
           }
+          nuevos[id] = s;
+          quedan.push(id);
         } catch {
-          quedan.push(t);
+          quedan.push(id);
         }
       }
-      actualizarTrabajos(quedan);
+      if (!vivo) return;
+      setEstados(nuevos);
+      guardarIds(quedan);
       if (hubo) mutate();
-    }, 10000);
-    return () => clearInterval(id);
-  }, [trabajos.length]);
+    };
+    consultar();
+    const timer = setInterval(consultar, 3000);
+    return () => {
+      vivo = false;
+      clearInterval(timer);
+    };
+  }, [ids.length]);
 
   const subir = useCallback(
     async (files: FileList | null) => {
@@ -435,10 +618,10 @@ export const BibliotecaComponent: FC = () => {
           continue;
         }
         if (esVideo(medio.path) && alSubir.modo === 'clips') {
-          await empezar('autoclip', medio, { idioma: 'es', plataforma: 'instagram_reels', maximo: '3' });
+          await empezar('clips', medio, { idioma: 'es', plataforma: 'instagram_reels', maximo: 3 });
         }
         if (esVideo(medio.path) && alSubir.modo === 'automatico' && alSubir.cuenta) {
-          await empezarAutomatico(medio, { cuenta: alSubir.cuenta, idioma: 'es', cortarSilencios: true, indicaciones: '' });
+          await empezar('automatico', medio, { cuenta: alSubir.cuenta, idioma: 'es', cortarSilencios: true, estilo: 'clasico' });
         }
       }
       setSubiendo(false);
@@ -446,7 +629,7 @@ export const BibliotecaComponent: FC = () => {
       setPage(1);
       mutate();
     },
-    [alSubir, empezar, empezarAutomatico]
+    [alSubir, empezar]
   );
 
   const eliminar = useCallback(async (m: Medio) => {
@@ -455,6 +638,8 @@ export const BibliotecaComponent: FC = () => {
     toaster.show(r.ok ? 'Eliminado' : 'No se pudo eliminar', r.ok ? 'success' : 'warning');
     mutate();
   }, []);
+
+  const descartar = (id: string) => guardarIds(leer(CLAVE_TRABAJOS, [] as string[]).filter((x) => x !== id));
 
   const abrirVista = (m: Medio) =>
     modals.openModal({ title: nombreDe(m), closeOnClickOutside: true, children: <Vista medio={m} /> });
@@ -467,10 +652,7 @@ export const BibliotecaComponent: FC = () => {
           medio={m}
           cerrar={close}
           onGuardar={async (originalName, alt) => {
-            const r = await fetch(`/media/${m.id}/editar`, {
-              method: 'POST',
-              body: JSON.stringify({ originalName, alt }),
-            });
+            const r = await fetch(`/media/${m.id}/editar`, { method: 'POST', body: JSON.stringify({ originalName, alt }) });
             toaster.show(r.ok ? 'Guardado' : 'No se pudo guardar', r.ok ? 'success' : 'warning');
             mutate();
           }}
@@ -478,30 +660,61 @@ export const BibliotecaComponent: FC = () => {
       ),
     });
 
-  const abrirHerramienta = (tipo: 'subtitulos' | 'autoclip', m: Medio) =>
+  const abrirSubtitulos = (tipo: 'subtitulos' | 'automatico', m: Medio) => {
+    if (tipo === 'automatico' && !cuentas.length) {
+      toaster.show('Conectá al menos una red para poder dejar borradores', 'warning');
+      return;
+    }
     modals.openModal({
-      title: tipo === 'autoclip' ? 'Recortar en clips con subtítulos' : 'Poner subtítulos',
+      title: tipo === 'automatico' ? 'Editar y publicar' : 'Poner subtítulos',
       children: (close: () => void) => (
-        <OpcionesHerramienta tipo={tipo} cerrar={close} onEmpezar={(op) => empezar(tipo, m, op)} />
+        <OpcionesSubtitulos
+          tipo={tipo}
+          cuentas={cuentas}
+          estilos={estilos}
+          cerrar={close}
+          onEmpezar={(op) => empezar(tipo, m, op)}
+        />
+      ),
+    });
+  };
+
+  const abrirClips = (m: Medio) =>
+    modals.openModal({
+      title: 'Recortar en clips con subtítulos',
+      children: (close: () => void) => <OpcionesClips cerrar={close} onEmpezar={(op) => empezar('clips', m, op)} />,
+    });
+
+  const abrirEditor = (id: string, t: EstadoTrabajo) =>
+    modals.openModal({
+      title: `Revisar subtítulos · ${t.nombre}`,
+      children: (close: () => void) => (
+        <EditorSubtitulos
+          trabajo={t}
+          estilos={estilos}
+          cerrar={close}
+          onGenerar={async (cues, estilo, posicion) => {
+            const r = await fetch(`/cns/trabajos/${encodeURIComponent(id)}/continuar`, {
+              method: 'POST',
+              body: JSON.stringify({ cues, estilo, posicion }),
+            });
+            const j = await r.json().catch(() => ({}));
+            toaster.show(r.ok ? 'Generando el video con tus subtítulos' : j?.message || 'No se pudo seguir', r.ok ? 'success' : 'warning');
+          }}
+        />
       ),
     });
 
-  const abrirAutomatico = (m: Medio) =>
-    cuentas.length
-      ? modals.openModal({
-          title: 'Editar y publicar',
-          children: (close: () => void) => (
-            <EditarYPublicar cuentas={cuentas} cerrar={close} onEmpezar={(op) => empezarAutomatico(m, op)} />
-          ),
-        })
-      : toaster.show('Conectá al menos una red para poder dejar borradores', 'warning');
-
   const medios = data?.results || [];
+  const enCurso = useMemo(() => ids.filter((id) => estados[id]).map((id) => [id, estados[id]] as const), [ids, estados]);
 
   return (
-    <div className="flex flex-col gap-[20px] p-[24px] flex-1 bg-newBgColorInner rounded-[12px] overflow-auto">
+    <div className="flex flex-col gap-[20px] p-[24px] flex-1 bg-newBgColorInner overflow-auto">
       <div className="flex flex-wrap items-center gap-[12px] justify-between">
-        <div className="text-[24px] font-[600]">Biblioteca</div>
+        <div className="flex flex-col">
+          <div className="text-[24px] font-[700]">Biblioteca</div>
+          <div className="text-[13px] opacity-60">Fotos y videos de tus publicaciones</div>
+        </div>
         <div className="flex flex-wrap items-center gap-[10px]">
           <form
             onSubmit={(e) => {
@@ -511,7 +724,7 @@ export const BibliotecaComponent: FC = () => {
             }}
           >
             <input
-              className={`${claseCampo} w-[240px]`}
+              className={`${campo} !w-[240px]`}
               placeholder="Buscar por nombre"
               value={busqueda}
               onChange={(e) => setBusqueda(e.target.value)}
@@ -531,14 +744,16 @@ export const BibliotecaComponent: FC = () => {
         </div>
       </div>
 
-      <div className="flex flex-wrap items-center gap-[10px] text-[14px]">
-        <span>Al subir un video:</span>
+      <div className="flex flex-wrap items-center gap-[10px] text-[14px] p-[12px] rounded-[10px] bg-[#0E82EC]/5 border border-[#0E82EC]/20">
+        <span className="font-[600]">Al subir un video:</span>
         <select
-          className={`${claseCampo} w-auto`}
+          className={`${campo} !w-auto`}
           value={alSubir.modo}
-          onChange={(e) =>
-            cambiarAlSubir({ ...alSubir, modo: e.target.value as AlSubir['modo'], cuenta: alSubir.cuenta || cuentas[0]?.id || '' })
-          }
+          onChange={(e) => {
+            const v = { ...alSubir, modo: e.target.value as AlSubir['modo'], cuenta: alSubir.cuenta || cuentas[0]?.id || '' };
+            setAlSubir(v);
+            guardar(CLAVE_AL_SUBIR, v);
+          }}
         >
           <option value="nada">No hacer nada</option>
           <option value="automatico">Editarlo (silencios y subtítulos) y dejar borradores en las redes</option>
@@ -548,9 +763,13 @@ export const BibliotecaComponent: FC = () => {
           <>
             <span>de</span>
             <select
-              className={`${claseCampo} w-auto`}
+              className={`${campo} !w-auto`}
               value={alSubir.cuenta}
-              onChange={(e) => cambiarAlSubir({ ...alSubir, cuenta: e.target.value })}
+              onChange={(e) => {
+                const v = { ...alSubir, cuenta: e.target.value };
+                setAlSubir(v);
+                guardar(CLAVE_AL_SUBIR, v);
+              }}
             >
               {cuentas.map((c) => (
                 <option key={c.id} value={c.id}>
@@ -562,15 +781,40 @@ export const BibliotecaComponent: FC = () => {
         )}
       </div>
 
-      {!!trabajos.length && (
-        <div className="flex flex-col gap-[6px] p-[14px] rounded-[10px] border border-[#612BD3]/40 bg-[#612BD3]/10">
-          <div className="text-[14px] font-[600]">Procesando ({trabajos.length})</div>
-          {trabajos.map((t) => (
-            <div key={t.jobId} className="text-[13px] flex items-center gap-[8px]">
-              <div className="animate-spin h-[14px] w-[14px] border-2 border-[#612BD3] border-t-transparent rounded-full" />
-              {t.tipo === 'autoclip' ? 'Clips' : t.tipo === 'automatico' ? 'Edición y borradores' : 'Subtítulos'} de &quot;{t.nombre}&quot;
-              {(t as any).etapa ? ` (${(t as any).etapa})` : ''} · hace{' '}
-              {Math.max(1, Math.round((Date.now() - t.inicio) / 60000))} min
+      {!!enCurso.length && (
+        <div className="flex flex-col gap-[10px] p-[14px] rounded-[10px] border border-[#0E82EC]/30">
+          <div className="text-[14px] font-[700]">En proceso ({enCurso.length})</div>
+          {enCurso.map(([id, t]) => (
+            <div key={id} className="flex flex-col gap-[6px]">
+              <div className="flex items-center justify-between gap-[10px] text-[13px]">
+                <span className="truncate">
+                  <b>{TITULOS[t.tipo]}</b> · {t.nombre} · <span className="opacity-70">{t.etapa}</span>
+                </span>
+                <span className="shrink-0 flex items-center gap-[8px]">
+                  {t.estado === 'revisar' ? (
+                    <button className={`${botonPrincipal} !h-[30px] !text-[13px]`} onClick={() => abrirEditor(id, t)}>
+                      Revisar subtítulos
+                    </button>
+                  ) : t.estado === 'error' ? (
+                    <>
+                      <span className="text-red-400 max-w-[360px] truncate" title={t.error}>
+                        {t.error}
+                      </span>
+                      <button className={`${boton} !h-[28px]`} onClick={() => descartar(id)}>
+                        Quitar
+                      </button>
+                    </>
+                  ) : (
+                    <b className="text-[#0E82EC]">{t.progreso}%</b>
+                  )}
+                </span>
+              </div>
+              <div className="h-[6px] w-full rounded-full bg-newTableBorder overflow-hidden">
+                <div
+                  className={`h-full rounded-full transition-all duration-700 ${t.estado === 'error' ? 'bg-red-400' : 'bg-[#0E82EC]'}`}
+                  style={{ width: `${t.estado === 'error' ? 100 : Math.max(3, t.progreso)}%` }}
+                />
+              </div>
             </div>
           ))}
         </div>
@@ -583,14 +827,17 @@ export const BibliotecaComponent: FC = () => {
           {busquedaActiva ? 'No hay resultados.' : 'Todavía no hay nada. Subí una foto o un video.'}
         </div>
       ) : (
-        <div className="grid gap-[16px] grid-cols-[repeat(auto-fill,minmax(220px,1fr))]">
+        <div className="grid gap-[16px] grid-cols-[repeat(auto-fill,minmax(210px,1fr))]">
           {medios.map((m) => (
-            <div key={m.id} className="flex flex-col rounded-[10px] border border-newTableBorder overflow-hidden bg-newBgColor">
-              <div className="relative aspect-square bg-black cursor-pointer" onClick={() => abrirVista(m)}>
+            <div
+              key={m.id}
+              className="flex flex-col rounded-[12px] border border-newTableBorder overflow-hidden bg-newBgColor hover:border-[#0E82EC]/60 transition-colors"
+            >
+              <div className="relative aspect-[4/5] bg-black cursor-pointer" onClick={() => abrirVista(m)}>
                 {esVideo(m.path) ? (
                   <>
                     <video src={`${m.path}#t=0.5`} preload="metadata" muted className="w-full h-full object-cover" />
-                    <div className="absolute top-[8px] start-[8px] text-[11px] px-[8px] py-[2px] rounded-full bg-black/70 text-white">
+                    <div className="absolute top-[8px] start-[8px] text-[11px] px-[8px] py-[2px] rounded-full bg-[#0E82EC] text-white">
                       Video
                     </div>
                   </>
@@ -599,26 +846,24 @@ export const BibliotecaComponent: FC = () => {
                 )}
               </div>
               <div className="p-[10px] flex flex-col gap-[8px]">
-                <div className="text-[14px] truncate" title={nombreDe(m)}>
+                <div className="text-[14px] font-[600] truncate" title={nombreDe(m)}>
                   {nombreDe(m)}
                 </div>
-                <div className="text-[12px] opacity-60">
-                  {[fecha(m.createdAt), tamano(m.fileSize)].filter(Boolean).join(' · ')}
-                </div>
+                <div className="text-[12px] opacity-60">{fecha(m.createdAt)}</div>
                 {esVideo(m.path) && (
-                  <button className={`${botonPrincipal} w-full justify-center h-[36px] text-[13px]`} onClick={() => abrirAutomatico(m)}>
-                    Editar y publicar
-                  </button>
-                )}
-                {esVideo(m.path) && (
-                  <div className="grid grid-cols-2 gap-[6px]">
-                    <button className={boton} onClick={() => abrirHerramienta('subtitulos', m)}>
-                      Subtítulos
+                  <>
+                    <button className={`${botonPrincipal} !h-[34px] !text-[13px] w-full`} onClick={() => abrirSubtitulos('automatico', m)}>
+                      Editar y publicar
                     </button>
-                    <button className={boton} onClick={() => abrirHerramienta('autoclip', m)}>
-                      Clips
-                    </button>
-                  </div>
+                    <div className="grid grid-cols-2 gap-[6px]">
+                      <button className={boton} onClick={() => abrirSubtitulos('subtitulos', m)}>
+                        Subtítulos
+                      </button>
+                      <button className={boton} onClick={() => abrirClips(m)}>
+                        Clips
+                      </button>
+                    </div>
+                  </>
                 )}
                 <div className="grid grid-cols-3 gap-[6px]">
                   <button className={boton} onClick={() => abrirEditar(m)}>
@@ -627,7 +872,7 @@ export const BibliotecaComponent: FC = () => {
                   <a className={boton} href={m.path} download target="_blank" rel="noreferrer">
                     Bajar
                   </a>
-                  <button className={`${boton} text-red-400`} onClick={() => eliminar(m)}>
+                  <button className={`${boton} !text-red-400 hover:!border-red-400`} onClick={() => eliminar(m)}>
                     Borrar
                   </button>
                 </div>
