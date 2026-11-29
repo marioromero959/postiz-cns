@@ -581,12 +581,41 @@ class Handler(BaseHTTPRequestHandler):
             p = WORK / m.group(1) / m.group(2)
             if not p.exists():
                 return self._json(404, {"error": "No existe"})
-            self.send_response(200)
+            # Soporta Range para que el editor pueda adelantar y retroceder el video
+            total = p.stat().st_size
+            desde, hasta = 0, total - 1
+            rango = re.match(r"^bytes=(\d*)-(\d*)$", self.headers.get("Range") or "")
+            if rango and (rango.group(1) or rango.group(2)):
+                if rango.group(1):
+                    desde = int(rango.group(1))
+                    hasta = min(int(rango.group(2)), total - 1) if rango.group(2) else total - 1
+                else:
+                    desde = max(0, total - int(rango.group(2)))
+                if desde > hasta or desde >= total:
+                    self.send_response(416)
+                    self.send_header("Content-Range", f"bytes */{total}")
+                    self.end_headers()
+                    return
+                self.send_response(206)
+                self.send_header("Content-Range", f"bytes {desde}-{hasta}/{total}")
+            else:
+                self.send_response(200)
             self.send_header("Content-Type", "video/mp4")
-            self.send_header("Content-Length", str(p.stat().st_size))
+            self.send_header("Accept-Ranges", "bytes")
+            self.send_header("Content-Length", str(hasta - desde + 1))
             self.end_headers()
-            with open(p, "rb") as f:
-                shutil.copyfileobj(f, self.wfile)
+            try:
+                with open(p, "rb") as f:
+                    f.seek(desde)
+                    queda = hasta - desde + 1
+                    while queda > 0:
+                        bloque = f.read(min(1 << 20, queda))
+                        if not bloque:
+                            break
+                        self.wfile.write(bloque)
+                        queda -= len(bloque)
+            except (BrokenPipeError, ConnectionResetError):
+                pass
             return
         if self.headers.get("x-tools-token") != TOKEN:
             return self._json(401, {"error": "No autorizado"})

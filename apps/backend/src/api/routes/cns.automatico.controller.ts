@@ -6,7 +6,11 @@ import {
   NotFoundException,
   Param,
   Post,
+  Req,
+  Res,
 } from '@nestjs/common';
+import { Request, Response } from 'express';
+import { Readable } from 'stream';
 import { ApiTags } from '@nestjs/swagger';
 import { Organization } from '@prisma/client';
 import OpenAI from 'openai';
@@ -179,6 +183,39 @@ export class CnsAutomaticoController {
     const t = this.buscar(org, id);
     const { org: _o, video: _v, ...resto } = t;
     return resto;
+  }
+
+  /** El video preparado (ya cortado) de un trabajo en revisión, para verlo en el editor de subtítulos. */
+  @Get('/trabajos/:id/video')
+  async video(
+    @GetOrgFromRequest() org: Organization,
+    @Param('id') id: string,
+    @Req() req: Request,
+    @Res() res: Response
+  ) {
+    const t = this.buscar(org, id);
+    if (!t.baseJob || !/^[0-9a-f-]{36}$/.test(t.baseJob)) {
+      throw new NotFoundException();
+    }
+    const base = (process.env.VIDEO_TOOLS_URL || '').replace(/\/$/, '');
+    const rango = typeof req.headers.range === 'string' ? req.headers.range : '';
+    const r = await fetch(`${base}/files/${t.baseJob}/base.mp4`, {
+      headers: rango ? { Range: rango } : {},
+    });
+    if (!r.ok || !r.body) {
+      res.status(r.status === 416 ? 416 : 404).end();
+      return;
+    }
+    res.status(r.status);
+    for (const h of ['content-type', 'content-length', 'content-range', 'accept-ranges']) {
+      const v = r.headers.get(h);
+      if (v) res.setHeader(h, v);
+    }
+    res.setHeader('Cache-Control', 'private, max-age=3600');
+    const cuerpo = Readable.fromWeb(r.body as any);
+    req.on('close', () => cuerpo.destroy());
+    cuerpo.on('error', () => res.end());
+    cuerpo.pipe(res);
   }
 
   /** Después de revisar: quema los subtítulos editados con el estilo elegido (y sigue con los borradores). */

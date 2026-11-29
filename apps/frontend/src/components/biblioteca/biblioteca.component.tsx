@@ -8,6 +8,7 @@ import { useFetch } from '@gitroom/helpers/utils/custom.fetch';
 import { useToaster } from '@gitroom/react/toaster/toaster';
 import { useModals } from '@gitroom/frontend/components/layout/new-modal';
 import { deleteDialog } from '@gitroom/react/helpers/delete.dialog';
+import { useVariables } from '@gitroom/react/helpers/variable.context';
 
 interface Medio {
   id: string;
@@ -542,105 +543,346 @@ const OpcionesClips: FC<{ onEmpezar: (op: any) => void; cerrar: () => void }> = 
   );
 };
 
-/** Editor de subtítulos: texto y tiempos de cada línea, estilo y posición. */
+/**
+ * Editor de subtítulos sobre el video: se reproduce con los subtítulos encima, se toca una línea
+ * (en el video o en la lista) para editarla, se ajustan los tiempos con el video y todo se puede deshacer.
+ */
 const EditorSubtitulos: FC<{
+  trabajoId: string;
   trabajo: EstadoTrabajo;
   estilos: Estilo[];
   onGenerar: (cues: Subtitulo[], estilo: string, posicion: string) => Promise<void>;
   cerrar: () => void;
-}> = ({ trabajo, estilos, onGenerar, cerrar }) => {
-  const [cues, setCues] = useState<Subtitulo[]>(trabajo.cues || []);
+}> = ({ trabajoId, trabajo, estilos, onGenerar, cerrar }) => {
+  const { backendUrl } = useVariables();
+  const [cues, setCuesCrudo] = useState<Subtitulo[]>(trabajo.cues || []);
+  const [historial, setHistorial] = useState<Subtitulo[][]>([]);
   const [estilo, setEstilo] = useState(trabajo.opciones?.estilo || 'clasico');
   const [posicion, setPosicion] = useState(trabajo.opciones?.posicion || 'abajo');
-  const [elegido, setElegido] = useState(0);
+  const [elegido, setElegido] = useState<number | null>(null);
+  const [editandoEnVideo, setEditandoEnVideo] = useState(false);
+  const [tiempo, setTiempo] = useState(0);
+  const [duracion, setDuracion] = useState(trabajo.detalle?.duracion_final || 0);
+  const [reproduciendo, setReproduciendo] = useState(false);
+  const [errorVideo, setErrorVideo] = useState(false);
+  const [aviso, setAviso] = useState('');
   const [enviando, setEnviando] = useState(false);
+  const video = useRef<HTMLVideoElement>(null);
+  const lista = useRef<HTMLDivElement>(null);
+  const textoAntes = useRef<Subtitulo[] | null>(null);
   const est = estilos.find((e) => e.id === estilo);
-  const cambiar = (i: number, cambio: Partial<Subtitulo>) =>
-    setCues((l) => l.map((c, j) => (j === i ? { ...c, ...cambio } : c)));
+  const src = `${backendUrl}/cns/trabajos/${encodeURIComponent(trabajoId)}/video`;
+
+  // Cada cambio guarda cómo estaba antes, para poder deshacer
+  const setCues = (nuevo: Subtitulo[], antes: Subtitulo[] = cues) => {
+    setHistorial((h) => [...h.slice(-99), antes]);
+    setCuesCrudo(nuevo);
+  };
+  const deshacer = () => {
+    if (!historial.length) return;
+    setCuesCrudo(historial[historial.length - 1]);
+    setHistorial(historial.slice(0, -1));
+    setAviso("");
+  };
+
+  const actual = cues.findIndex((c) => tiempo >= c.inicio && tiempo < c.fin);
+  const enPantalla = editandoEnVideo && elegido !== null ? elegido : actual;
+
   const fmt = (s: number) => {
     const m = Math.floor(s / 60);
     return `${m}:${(s - m * 60).toFixed(1).padStart(4, '0')}`;
   };
+  const ir = (s: number) => {
+    if (video.current) video.current.currentTime = Math.max(0, s);
+    setTiempo(Math.max(0, s));
+  };
+  const elegir = (i: number, saltar = true) => {
+    setElegido(i);
+    if (saltar && cues[i]) ir(cues[i].inicio + 0.01);
+  };
+  const reproducir = () => {
+    const v = video.current;
+    if (!v) return;
+    setEditandoEnVideo(false);
+    if (v.paused) v.play().catch(() => null);
+    else v.pause();
+  };
+  const escucharLinea = (i: number) => {
+    const v = video.current;
+    const c = cues[i];
+    if (!v || !c) return;
+    setEditandoEnVideo(false);
+    v.currentTime = c.inicio;
+    v.play().catch(() => null);
+    const parar = () => {
+      if (v.currentTime >= c.fin) {
+        v.pause();
+        v.removeEventListener('timeupdate', parar);
+      }
+    };
+    v.addEventListener('timeupdate', parar);
+    v.addEventListener('pause', () => v.removeEventListener('timeupdate', parar), { once: true });
+  };
+
+  const cambiarTiempo = (i: number, cambio: Partial<Subtitulo>) =>
+    setCues(cues.map((c, j) => (j === i ? { ...c, ...cambio } : c)));
+  const redondo = (s: number) => Math.round(s * 100) / 100;
+  const borrar = (i: number) => {
+    setCues(cues.filter((_, j) => j !== i));
+    setAviso(`Borraste "${(cues[i]?.texto || '').slice(0, 40)}"`);
+    setElegido(null);
+    setEditandoEnVideo(false);
+  };
+  const agregarAca = () => {
+    const t = redondo(tiempo);
+    const sig = cues.find((c) => c.inicio > t);
+    const nuevo = { inicio: t, fin: redondo(Math.min(t + 1.5, sig?.inicio ?? t + 1.5, duracion || t + 1.5)), texto: '' };
+    const lista2 = [...cues, nuevo].sort((a, b) => a.inicio - b.inicio);
+    setCues(lista2);
+    const i = lista2.indexOf(nuevo);
+    video.current?.pause();
+    setElegido(i);
+    setEditandoEnVideo(true);
+  };
+  const partir = (i: number) => {
+    const c = cues[i];
+    const t = redondo(tiempo);
+    if (!c || t <= c.inicio || t >= c.fin) {
+      setAviso('Para partir una línea, poné el video dentro de esa línea');
+      return;
+    }
+    const palabras = c.texto.split(/\s+/);
+    const corte = Math.max(1, Math.round(palabras.length * ((t - c.inicio) / (c.fin - c.inicio))));
+    setCues([
+      ...cues.slice(0, i),
+      { inicio: c.inicio, fin: t, texto: palabras.slice(0, corte).join(' ') },
+      { inicio: t, fin: c.fin, texto: palabras.slice(corte).join(' ') },
+      ...cues.slice(i + 1),
+    ]);
+  };
+
+  // Seguir el video con la lista
+  useEffect(() => {
+    if (actual < 0 || !reproduciendo) return;
+    lista.current?.querySelector(`[data-linea="${actual}"]`)?.scrollIntoView({ block: 'nearest' });
+  }, [actual, reproduciendo]);
+
+  // Atajos: espacio reproduce/pausa, Ctrl+Z deshace (fuera de los campos de texto)
+  useEffect(() => {
+    const tecla = (e: KeyboardEvent) => {
+      const escribiendo = ['INPUT', 'TEXTAREA', 'SELECT'].includes((e.target as HTMLElement)?.tagName);
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z' && !escribiendo) {
+        e.preventDefault();
+        deshacer();
+      } else if (e.code === 'Space' && !escribiendo) {
+        e.preventDefault();
+        reproducir();
+      }
+    };
+    window.addEventListener('keydown', tecla);
+    return () => window.removeEventListener('keydown', tecla);
+  }, [cues, historial]);
+
+  const sel = elegido !== null ? cues[elegido] : undefined;
+  const lugar =
+    posicion === 'arriba' ? 'top-[10%]' : posicion === 'centro' ? 'top-1/2 -translate-y-1/2' : 'bottom-[12%]';
+
   return (
-    <div className="flex flex-col gap-[14px] w-[min(900px,90vw)]">
+    <div className="flex flex-col gap-[14px] w-[min(1000px,92vw)]">
       <div className="text-[13px] opacity-70">
-        Corregí lo que haga falta: el texto de cada línea y, si querés, cuándo empieza y termina (en segundos).
+        Dale play y mirá si los subtítulos van con lo que se escucha. Tocá un subtítulo (en el video o en la lista) para
+        corregirlo.
         {trabajo.detalle?.duracion_final
           ? ` El video quedó en ${trabajo.detalle.duracion_final} s (antes ${trabajo.detalle.duracion_original} s).`
           : ''}
       </div>
-      <div className="grid grid-cols-1 lg:grid-cols-[1fr_260px] gap-[16px]">
-        <div className="flex flex-col gap-[6px] max-h-[48vh] overflow-y-auto pe-[6px]">
-          {cues.map((c, i) => (
-            <div
-              key={i}
-              onClick={() => setElegido(i)}
-              className={`flex gap-[8px] items-start p-[8px] rounded-[8px] border ${
-                elegido === i ? 'border-[#0E82EC] bg-[#0E82EC]/5' : 'border-newTableBorder'
-              }`}
-            >
-              <div className="flex flex-col gap-[4px] w-[84px] shrink-0">
-                <input
-                  type="number"
-                  step="0.1"
-                  min="0"
-                  className={`${campo} !py-[4px] !px-[6px] text-[12px]`}
-                  value={c.inicio}
-                  title={fmt(c.inicio)}
-                  onChange={(e) => cambiar(i, { inicio: Number(e.target.value) })}
-                />
-                <input
-                  type="number"
-                  step="0.1"
-                  min="0"
-                  className={`${campo} !py-[4px] !px-[6px] text-[12px]`}
-                  value={c.fin}
-                  title={fmt(c.fin)}
-                  onChange={(e) => cambiar(i, { fin: Number(e.target.value) })}
-                />
+      <div className="grid grid-cols-1 md:grid-cols-[minmax(240px,340px)_1fr] gap-[18px]">
+        {/* Video con los subtítulos encima */}
+        <div className="flex flex-col gap-[8px]">
+          <div className="relative w-full aspect-[9/16] max-h-[62vh] mx-auto rounded-[10px] overflow-hidden bg-black">
+            {errorVideo ? (
+              <div className="absolute inset-0 flex items-center justify-center text-center p-[20px] text-[13px] text-white/70">
+                No se pudo cargar el video. Si pasaron más de 6 horas, hay que volver a generarlo.
               </div>
-              <textarea
-                className={`${campo} !py-[6px] text-[14px]`}
-                rows={2}
-                value={c.texto}
-                onChange={(e) => cambiar(i, { texto: e.target.value })}
+            ) : (
+              <video
+                ref={video}
+                src={src}
+                playsInline
+                preload="auto"
+                className="absolute inset-0 w-full h-full object-contain cursor-pointer"
+                onClick={reproducir}
+                onTimeUpdate={(e) => setTiempo(e.currentTarget.currentTime)}
+                onLoadedMetadata={(e) => setDuracion(e.currentTarget.duration || duracion)}
+                onPlay={() => setReproduciendo(true)}
+                onPause={() => setReproduciendo(false)}
+                onError={() => setErrorVideo(true)}
               />
-              <div className="flex flex-col gap-[4px]">
-                <button
-                  className={`${boton} !h-[28px] !px-[8px]`}
-                  title="Agregar una línea después"
-                  onClick={() =>
-                    setCues((l) => [
-                      ...l.slice(0, i + 1),
-                      { inicio: c.fin, fin: Math.min(c.fin + 1.5, l[i + 1]?.inicio ?? c.fin + 1.5), texto: '' },
-                      ...l.slice(i + 1),
-                    ])
-                  }
-                >
-                  +
+            )}
+            {enPantalla >= 0 && cues[enPantalla] && (
+              <div className={`absolute inset-x-[6%] ${lugar} flex justify-center`}>
+                {editandoEnVideo && elegido === enPantalla ? (
+                  <textarea
+                    autoFocus
+                    rows={2}
+                    className="w-full text-center text-[16px] leading-snug rounded-[6px] p-[6px] bg-black/70 text-white outline outline-2 outline-[#0E82EC] resize-none"
+                    value={cues[enPantalla].texto}
+                    onFocus={() => (textoAntes.current = cues)}
+                    onChange={(e) =>
+                      setCuesCrudo((l) => l.map((c, j) => (j === enPantalla ? { ...c, texto: e.target.value } : c)))
+                    }
+                    onBlur={() => {
+                      if (textoAntes.current && textoAntes.current !== cues) setHistorial((h) => [...h.slice(-99), textoAntes.current!]);
+                      textoAntes.current = null;
+                      setEditandoEnVideo(false);
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' && !e.shiftKey) {
+                        e.preventDefault();
+                        (e.target as HTMLTextAreaElement).blur();
+                      }
+                    }}
+                  />
+                ) : (
+                  <span
+                    title="Tocá para corregir"
+                    onClick={() => {
+                      video.current?.pause();
+                      setElegido(enPantalla);
+                      setEditandoEnVideo(true);
+                    }}
+                    className="text-center text-[16px] leading-snug cursor-text hover:outline hover:outline-2 hover:outline-[#0E82EC] rounded-[4px]"
+                    style={estiloCss(est)}
+                  >
+                    {cues[enPantalla].texto || '(vacío)'}
+                  </span>
+                )}
+              </div>
+            )}
+          </div>
+          {/* Controles */}
+          <div className="flex items-center gap-[8px]">
+            <button className={`${boton} !w-[40px]`} onClick={reproducir} title="Reproducir o pausar (espacio)">
+              {reproduciendo ? '❚❚' : '▶'}
+            </button>
+            <input
+              type="range"
+              min={0}
+              max={duracion || 1}
+              step={0.05}
+              value={tiempo}
+              onChange={(e) => ir(Number(e.target.value))}
+              className="flex-1 accent-[#0E82EC]"
+            />
+            <span className="text-[12px] tabular-nums opacity-70 w-[86px] text-end">
+              {fmt(tiempo)} / {fmt(duracion)}
+            </span>
+          </div>
+          <div className="flex gap-[8px]">
+            <button className={`${boton} flex-1`} onClick={agregarAca} title="Agrega un subtítulo en este momento del video">
+              + Subtítulo acá
+            </button>
+            <button className={`${boton} flex-1`} onClick={deshacer} disabled={!historial.length} title="Deshacer (Ctrl+Z)">
+              ↶ Deshacer
+            </button>
+          </div>
+        </div>
+
+        {/* Lista de subtítulos */}
+        <div className="flex flex-col gap-[8px] min-w-0">
+          {aviso && (
+            <div className="flex items-center justify-between gap-[10px] px-[12px] py-[8px] rounded-[8px] bg-[#0E82EC]/10 text-[13px]">
+              <span className="truncate">{aviso}</span>
+              {historial.length > 0 && aviso.startsWith('Borraste') && (
+                <button className="font-[600] text-[#0E82EC] shrink-0" onClick={deshacer}>
+                  Deshacer
                 </button>
+              )}
+              <button className="opacity-60 shrink-0" onClick={() => setAviso('')}>
+                ×
+              </button>
+            </div>
+          )}
+          <div ref={lista} className="flex flex-col gap-[4px] max-h-[44vh] overflow-y-auto pe-[6px]">
+            {cues.map((c, i) => (
+              <div
+                key={i}
+                data-linea={i}
+                onClick={() => elegir(i)}
+                className={`flex gap-[10px] items-start px-[10px] py-[8px] rounded-[8px] border cursor-pointer transition-colors ${
+                  elegido === i
+                    ? 'border-[#0E82EC] bg-[#0E82EC]/10'
+                    : actual === i
+                    ? 'border-[#38BDF8]/60 bg-[#38BDF8]/5'
+                    : 'border-transparent hover:border-newTableBorder'
+                }`}
+              >
+                <span className="text-[11px] tabular-nums opacity-50 pt-[3px] w-[38px] shrink-0">{fmt(c.inicio)}</span>
+                {elegido === i ? (
+                  <textarea
+                    rows={2}
+                    className={`${campo} !py-[4px] text-[14px] flex-1`}
+                    value={c.texto}
+                    onClick={(e) => e.stopPropagation()}
+                    onFocus={() => (textoAntes.current = cues)}
+                    onChange={(e) =>
+                      setCuesCrudo((l) => l.map((x, j) => (j === i ? { ...x, texto: e.target.value } : x)))
+                    }
+                    onBlur={() => {
+                      if (textoAntes.current && textoAntes.current !== cues) setHistorial((h) => [...h.slice(-99), textoAntes.current!]);
+                      textoAntes.current = null;
+                    }}
+                  />
+                ) : (
+                  <span className={`text-[14px] flex-1 ${c.texto.trim() ? '' : 'opacity-40 italic'}`}>
+                    {c.texto || '(vacío)'}
+                  </span>
+                )}
+              </div>
+            ))}
+            {!cues.length && <div className="text-[13px] opacity-60 p-[10px]">No quedan subtítulos. Usá "Deshacer" o "+ Subtítulo acá".</div>}
+          </div>
+
+          {/* Herramientas de la línea elegida */}
+          {sel && elegido !== null && (
+            <div className="flex flex-col gap-[8px] p-[10px] rounded-[8px] border border-newTableBorder">
+              <div className="flex flex-wrap items-center gap-[6px] text-[12px]">
+                <span className="opacity-70 w-[52px]">Empieza</span>
+                <button className={`${boton} !h-[28px]`} onClick={() => cambiarTiempo(elegido, { inicio: redondo(Math.max(0, sel.inicio - 0.1)) })}>−0,1</button>
+                <span className="tabular-nums w-[46px] text-center">{fmt(sel.inicio)}</span>
+                <button className={`${boton} !h-[28px]`} onClick={() => cambiarTiempo(elegido, { inicio: redondo(Math.min(sel.fin - 0.1, sel.inicio + 0.1)) })}>+0,1</button>
                 <button
-                  className={`${boton} !h-[28px] !px-[8px] text-red-400`}
-                  title="Borrar la línea"
-                  onClick={() => setCues((l) => l.filter((_, j) => j !== i))}
+                  className={`${boton} !h-[28px]`}
+                  title="Usar el momento actual del video"
+                  onClick={() => cambiarTiempo(elegido, { inicio: redondo(Math.min(tiempo, sel.fin - 0.1)) })}
                 >
-                  ×
+                  Acá
+                </button>
+                <span className="opacity-70 w-[52px] ms-[10px]">Termina</span>
+                <button className={`${boton} !h-[28px]`} onClick={() => cambiarTiempo(elegido, { fin: redondo(Math.max(sel.inicio + 0.1, sel.fin - 0.1)) })}>−0,1</button>
+                <span className="tabular-nums w-[46px] text-center">{fmt(sel.fin)}</span>
+                <button className={`${boton} !h-[28px]`} onClick={() => cambiarTiempo(elegido, { fin: redondo(sel.fin + 0.1) })}>+0,1</button>
+                <button
+                  className={`${boton} !h-[28px]`}
+                  title="Usar el momento actual del video"
+                  onClick={() => cambiarTiempo(elegido, { fin: redondo(Math.max(tiempo, sel.inicio + 0.1)) })}
+                >
+                  Acá
+                </button>
+              </div>
+              <div className="flex flex-wrap gap-[6px]">
+                <button className={`${boton} !h-[30px]`} onClick={() => escucharLinea(elegido)}>
+                  ▶ Escuchar esta línea
+                </button>
+                <button className={`${boton} !h-[30px]`} onClick={() => partir(elegido)} title="Divide la línea en el momento actual del video">
+                  Partir acá
+                </button>
+                <button className={`${boton} !h-[30px] text-red-400`} onClick={() => borrar(elegido)}>
+                  Borrar línea
                 </button>
               </div>
             </div>
-          ))}
-        </div>
-        <div className="flex flex-col gap-[10px]">
-          <div className="text-[14px]">Vista previa</div>
-          <div
-            className={`relative aspect-[9/16] w-full max-w-[260px] rounded-[10px] bg-gradient-to-br from-[#334155] to-[#0f172a] flex justify-center px-[14px] ${
-              posicion === 'arriba' ? 'items-start pt-[16%]' : posicion === 'centro' ? 'items-center' : 'items-end pb-[16%]'
-            }`}
-          >
-            <span className="text-center text-[15px] leading-snug" style={estiloCss(est)}>
-              {cues[elegido]?.texto || 'Texto del subtítulo'}
-            </span>
-          </div>
+          )}
         </div>
       </div>
       <SelectorEstilo estilos={estilos} estilo={estilo} posicion={posicion} onEstilo={setEstilo} onPosicion={setPosicion} />
@@ -881,6 +1123,7 @@ export const BibliotecaComponent: FC = () => {
       title: `Revisar subtítulos · ${t.nombre}`,
       children: (close: () => void) => (
         <EditorSubtitulos
+          trabajoId={id}
           trabajo={t}
           estilos={estilos}
           cerrar={close}
