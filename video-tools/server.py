@@ -19,6 +19,7 @@ Herramientas:
 Cuidado con el VPS (2 CPU compartidas con otros sistemas): todo se pasa a 1080p/30fps antes de procesar,
 los procesos corren con prioridad baja y con pocos hilos.
 """
+import array
 import json
 import os
 import queue
@@ -346,17 +347,107 @@ def dimensiones(video: Path):
     return int(a), int(b)
 
 
+def normalizar_cortes(cortes, total: float) -> list:
+    """Tramos a quitar [(a, b)], ordenados, unidos y dentro del video."""
+    lista = []
+    for c in cortes or []:
+        try:
+            a, b = max(0.0, float(c[0])), min(total, float(c[1]))
+        except (TypeError, ValueError, IndexError):
+            continue
+        if b - a >= 0.05:
+            lista.append((a, b))
+    lista.sort()
+    unidos = []
+    for a, b in lista:
+        if unidos and a <= unidos[-1][1] + 0.01:
+            unidos[-1] = (unidos[-1][0], max(unidos[-1][1], b))
+        else:
+            unidos.append((a, b))
+    return unidos
+
+
+def aplicar_cortes_a_cues(cues: list, cortes: list) -> list:
+    """Pasa los subtítulos al tiempo del video ya cortado (los que caen en un corte se recortan o se van)."""
+    def mover(s):
+        quitado = 0.0
+        for a, b in cortes:
+            if s >= b:
+                quitado += b - a
+            elif s > a:
+                return a - quitado
+        return s - quitado
+
+    nuevos = []
+    for c in cues:
+        i, f = mover(c["inicio"]), mover(c["fin"])
+        if f - i >= 0.15:
+            nuevos.append({**c, "inicio": round(i, 3), "fin": round(f, 3)})
+    return nuevos
+
+
 def quemar(base: Path, cues: list, estilo: str, posicion: str, carpeta: Path, t: dict, nombre: str,
-           desde: int, hasta: int) -> str:
+           desde: int, hasta: int, cortes: list = None) -> str:
     t["etapa"] = "poniendo los subtítulos en el video"
     ancho, alto = dimensiones(base)
+    total = duracion(base)
+    cortes = normalizar_cortes(cortes, total)
+    if cortes:
+        cues = aplicar_cortes_a_cues(cues, cortes)
     escribir_ass(cues, estilo, posicion, ancho, alto, carpeta / "subs.ass")
-    ffmpeg_con_progreso(
-        ["-i", str(base), "-vf", f"ass=subs.ass:fontsdir={FUENTES}", "-c:v", "libx264", "-preset", "veryfast",
-         "-crf", "21", "-c:a", "copy", "-movflags", "+faststart", nombre],
-        duracion(base), t, desde, hasta, cwd=str(carpeta),
+    if not cortes:
+        ffmpeg_con_progreso(
+            ["-i", str(base), "-vf", f"ass=subs.ass:fontsdir={FUENTES}", "-c:v", "libx264", "-preset", "veryfast",
+             "-crf", "21", "-c:a", "copy", "-movflags", "+faststart", nombre],
+            total, t, desde, hasta, cwd=str(carpeta),
+        )
+        return nombre
+    # Cortes hechos a mano en el editor: se quitan esos tramos y se ponen los subtítulos en una sola pasada
+    t["etapa"] = "cortando y poniendo los subtítulos"
+    quedan, previo = [], 0.0
+    for a, b in cortes:
+        if a > previo:
+            quedan.append((previo, a))
+        previo = b
+    if total > previo:
+        quedan.append((previo, total))
+    if not quedan:
+        raise RuntimeError("Cortaste todo el video")
+    expr = "+".join(f"between(t,{a:.3f},{b:.3f})" for a, b in quedan)
+    (carpeta / "filtro.txt").write_text(
+        f"[0:v]select='{expr}',setpts=N/FRAME_RATE/TB,ass=subs.ass:fontsdir={FUENTES}[v];"
+        f"[0:a]aselect='{expr}',asetpts=N/SR/TB[a]",
+        encoding="utf-8",
     )
+    ffmpeg_con_progreso(
+        ["-i", str(base), "-filter_complex_script", "filtro.txt", "-map", "[v]", "-map", "[a]", "-c:v", "libx264",
+         "-preset", "veryfast", "-crf", "21", "-c:a", "aac", "-b:a", "160k", "-movflags", "+faststart", nombre],
+        sum(b - a for a, b in quedan), t, desde, hasta, cwd=str(carpeta),
+    )
+    t["detalle"] = {**(t.get("detalle") or {}), "duracion_final": round(sum(b - a for a, b in quedan), 1)}
     return nombre
+
+
+def ondas(video: Path, puntos: int = 1200) -> dict:
+    """Volumen del audio en 'puntos' tramos (0 a 1), para dibujar la onda en el editor. Se guarda en la carpeta."""
+    cache = video.with_name("ondas.json")
+    if cache.exists():
+        return json.loads(cache.read_text())
+    total = duracion(video)
+    if not tiene_audio(video):
+        datos = {"duracion": total, "picos": [0] * puntos}
+    else:
+        crudo = subprocess.run(
+            ["ffmpeg", "-v", "error", "-i", str(video), "-ac", "1", "-ar", "4000", "-f", "s16le", "-"],
+            stdout=subprocess.PIPE, timeout=300,
+        ).stdout
+        muestras = array.array("h", crudo[: len(crudo) // 2 * 2])
+        n = max(1, len(muestras) // puntos)
+        picos = [max((abs(x) for x in muestras[i:i + n]), default=0) for i in range(0, n * puntos, n)][:puntos]
+        tope = max(picos) or 1
+        datos = {"duracion": total, "picos": [round(p / tope, 3) for p in picos]}
+    cache.write_text(json.dumps(datos))
+    return datos
 
 
 def preparar_y_transcribir(carpeta: Path, fuente: str, op: dict, t: dict, cortar: bool, hasta: int) -> list:
@@ -416,7 +507,7 @@ def tool_quemar(carpeta: Path, fuente: str, op: dict, t: dict) -> list:
     base = carpeta / "base.mp4"
     shutil.copy(WORK / base_job / "base.mp4", base)
     return [quemar(base, cues, op.get("estilo") or "clasico", op.get("posicion") or "abajo", carpeta, t,
-                   "subtitulado.mp4", 0, 100)]
+                   "subtitulado.mp4", 0, 100, op.get("cortes") or [])]
 
 
 def tool_subtitulos(carpeta: Path, fuente: str, op: dict, t: dict) -> list:
@@ -622,6 +713,15 @@ class Handler(BaseHTTPRequestHandler):
         if self.path == "/estilos":
             return self._json(200, {"estilos": [{"id": k, **v} for k, v in ESTILOS.items()],
                                     "posiciones": sorted(POSICIONES)})
+        m = re.match(r"^/ondas/([0-9a-f-]{36})$", self.path)
+        if m:
+            p = WORK / m.group(1) / "base.mp4"
+            if not p.exists():
+                return self._json(404, {"error": "No existe"})
+            try:
+                return self._json(200, ondas(p))
+            except Exception as e:
+                return self._json(500, {"error": str(e)[:300]})
         m = re.match(r"^/jobs/([0-9a-f-]{36})$", self.path)
         if m and m.group(1) in trabajos:
             t = trabajos[m.group(1)]

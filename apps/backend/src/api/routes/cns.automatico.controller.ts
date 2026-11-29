@@ -73,6 +73,7 @@ interface Trabajo {
   creado: number;
   cues?: Subtitulo[];
   baseJob?: string;
+  cortes?: [number, number][];
   texto?: string;
   medios?: { id: string; path: string }[];
   borradores?: number;
@@ -218,12 +219,30 @@ export class CnsAutomaticoController {
     cuerpo.pipe(res);
   }
 
+  /** Volumen del audio del video preparado, para dibujar la onda en la línea de tiempo del editor. */
+  @Get('/trabajos/:id/ondas')
+  async ondasDelVideo(@GetOrgFromRequest() org: Organization, @Param('id') id: string) {
+    const t = this.buscar(org, id);
+    if (!t.baseJob || !/^[0-9a-f-]{36}$/.test(t.baseJob)) {
+      throw new NotFoundException();
+    }
+    const base = (process.env.VIDEO_TOOLS_URL || '').replace(//$/, '');
+    const r = await fetch(`${base}/ondas/${t.baseJob}`, {
+      headers: { 'x-tools-token': process.env.VIDEO_TOOLS_TOKEN || '' },
+      signal: AbortSignal.timeout(120000),
+    });
+    if (!r.ok) {
+      throw new NotFoundException();
+    }
+    return r.json();
+  }
+
   /** Después de revisar: quema los subtítulos editados con el estilo elegido (y sigue con los borradores). */
   @Post('/trabajos/:id/continuar')
   continuar(
     @GetOrgFromRequest() org: Organization,
     @Param('id') id: string,
-    @Body() body: { cues: Subtitulo[]; estilo?: string; posicion?: string }
+    @Body() body: { cues: Subtitulo[]; estilo?: string; posicion?: string; cortes?: [number, number][] }
   ) {
     const t = this.buscar(org, id);
     if (t.estado !== 'revisar' || !t.baseJob) {
@@ -240,6 +259,10 @@ export class CnsAutomaticoController {
         texto: String(c.texto || '').slice(0, 300),
       }))
       .filter((c) => c.texto.trim() && c.fin > c.inicio);
+    t.cortes = (Array.isArray(body.cortes) ? body.cortes : [])
+      .slice(0, 500)
+      .map((c) => [Number(c?.[0]) || 0, Number(c?.[1]) || 0] as [number, number])
+      .filter(([a, b]) => b > a);
     t.opciones.estilo = body.estilo || t.opciones.estilo;
     t.opciones.posicion = body.posicion || t.opciones.posicion;
     t.estado = 'procesando';
@@ -317,6 +340,7 @@ export class CnsAutomaticoController {
       {
         base_job: t.baseJob,
         cues: t.cues,
+        cortes: t.cortes || [],
         estilo: t.opciones.estilo || 'clasico',
         posicion: t.opciones.posicion || 'abajo',
       },
