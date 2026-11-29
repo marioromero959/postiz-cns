@@ -226,7 +226,7 @@ export class CnsAutomaticoController {
     if (!t.baseJob || !/^[0-9a-f-]{36}$/.test(t.baseJob)) {
       throw new NotFoundException();
     }
-    const base = (process.env.VIDEO_TOOLS_URL || '').replace(//$/, '');
+    const base = (process.env.VIDEO_TOOLS_URL || '').replace(/\/$/, '');
     const r = await fetch(`${base}/ondas/${t.baseJob}`, {
       headers: { 'x-tools-token': process.env.VIDEO_TOOLS_TOKEN || '' },
       signal: AbortSignal.timeout(120000),
