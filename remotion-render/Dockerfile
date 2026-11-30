@@ -18,6 +18,10 @@ COPY public ./public
 COPY src ./src
 COPY server ./server
 RUN npx remotion bundle src/index.ts --out-dir=build
+# Reproductor del editor de Postiz (misma composición que el render, así la vista previa es idéntica)
+RUN npx esbuild src/player/main.tsx --bundle --minify --format=iife --jsx=automatic --target=es2020 \
+      --define:process.env.NODE_ENV='"production"' --outfile=player-dist/player.js \
+    && cp src/player/index.html player-dist/
 
 ENV NODE_ENV=production PORT=3000 OUTPUT_DIR=/tmp/renders
 USER node

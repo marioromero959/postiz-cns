@@ -29,7 +29,36 @@ interface Marca {
   fuentePath?: string | null;
   web?: string | null;
   tono?: string | null;
+  video?: string | null;
 }
+
+/** Cómo se editan los videos de un cliente (se guarda en el kit de marca). */
+interface VideoMarca {
+  estilo: string;
+  posicion: 'abajo' | 'centro' | 'arriba';
+  karaoke: boolean;
+  gancho: boolean;
+  cierre: boolean;
+  cierreTexto: string;
+  subtitulos: boolean;
+}
+const videoDeMarca = (m?: Marca | null): VideoMarca => {
+  let v: any = {};
+  try {
+    v = JSON.parse(m?.video || '{}');
+  } catch {
+    v = {};
+  }
+  return {
+    estilo: v.estilo || 'clasico',
+    posicion: v.posicion || 'abajo',
+    karaoke: v.karaoke !== false,
+    gancho: v.gancho !== false,
+    cierre: v.cierre !== false,
+    cierreTexto: v.cierreTexto || 'Escribinos',
+    subtitulos: v.subtitulos !== false,
+  };
+};
 
 interface Cliente {
   id: string;
@@ -58,6 +87,7 @@ interface Subtitulo {
   inicio: number;
   fin: number;
   texto: string;
+  palabras?: { i: number; f: number; t: string }[];
 }
 
 type Tipo = 'subtitulos' | 'limpio' | 'automatico' | 'clips' | 'pieza';
@@ -74,14 +104,17 @@ interface EstadoTrabajo {
   borradores?: number;
   medios?: { id: string; path: string }[];
   detalle?: { duracion_original?: number; duracion_final?: number };
+  id?: string;
+  duracionBase?: number;
+  cortes?: [number, number][];
+  edicion?: any;
 }
 
 interface AlSubir {
-  modo: 'nada' | 'automatico' | 'clips';
+  modo: 'nada' | 'automatico' | 'editar';
   cuenta: string;
 }
 
-const CLAVE_TRABAJOS = 'cns-biblioteca-trabajos-v2';
 const CLAVE_AL_SUBIR = 'cns-biblioteca-al-subir';
 const CLAVE_CLIENTE = 'cns-biblioteca-cliente';
 const esIdCliente = (c: string) => !!c && c !== 'todos' && c !== 'sin-cliente';
@@ -197,10 +230,11 @@ const Vista: FC<{ medio: Medio }> = ({ medio }) => (
 /** Kit de marca de un cliente: logo, tipografía, colores, web y tono. Lo usan los videos y la IA. */
 const KitMarca: FC<{
   cliente: Cliente;
-  onGuardar: (m: Partial<Marca>) => Promise<void>;
+  estilos: Estilo[];
+  onGuardar: (m: Omit<Partial<Marca>, 'video'> & { video?: VideoMarca }) => Promise<void>;
   onCambio: () => void;
   cerrar: () => void;
-}> = ({ cliente, onGuardar, onCambio, cerrar }) => {
+}> = ({ cliente, estilos, onGuardar, onCambio, cerrar }) => {
   const fetch = useFetch();
   const toaster = useToaster();
   const m = cliente.marca;
@@ -214,6 +248,8 @@ const KitMarca: FC<{
   const [familiaPrevia, setFamiliaPrevia] = useState('');
   const [web, setWeb] = useState(m?.web || '');
   const [tono, setTono] = useState(m?.tono || '');
+  const [video, setVideo] = useState<VideoMarca>(videoDeMarca(m));
+  const cambiarVideo = (c: Partial<VideoMarca>) => setVideo((v) => ({ ...v, ...c }));
   const [guardando, setGuardando] = useState(false);
   const [subiendo, setSubiendo] = useState<'' | 'logo' | 'fuente'>('');
   const inputLogo = useRef<HTMLInputElement>(null);
@@ -399,6 +435,40 @@ const KitMarca: FC<{
           </label>
         ))}
       </div>
+      <div className="flex flex-col gap-[12px] p-[14px] rounded-[10px] border border-newTableBorder">
+        <span className="text-[14px] font-[600]">Videos de {cliente.nombre}</span>
+        <span className="text-[12px] opacity-60">
+          Así salen los videos que se editan solos al subirlos (y los clips). En cada video lo podés cambiar.
+        </span>
+        <Interruptor activo={video.subtitulos} onCambio={(v) => cambiarVideo({ subtitulos: v })} texto="Subtítulos" />
+        {video.subtitulos && (
+          <>
+            <SelectorEstilo
+              estilos={estilos}
+              estilo={video.estilo}
+              posicion={video.posicion}
+              onEstilo={(v) => cambiarVideo({ estilo: v })}
+              onPosicion={(v) => cambiarVideo({ posicion: v as any })}
+            />
+            <Interruptor
+              activo={video.karaoke}
+              onCambio={(v) => cambiarVideo({ karaoke: v })}
+              texto="Resaltar palabra por palabra con el color de acento"
+            />
+          </>
+        )}
+        <Interruptor activo={video.gancho} onCambio={(v) => cambiarVideo({ gancho: v })} texto="Gancho escrito por la IA en los primeros 3 segundos" />
+        <Interruptor activo={video.cierre} onCambio={(v) => cambiarVideo({ cierre: v })} texto="Cierre con el logo y la web" />
+        {video.cierre && (
+          <input
+            className={`${campo} !w-[260px]`}
+            maxLength={60}
+            value={video.cierreTexto}
+            placeholder="Frase del cierre (ej: Escribinos)"
+            onChange={(e) => cambiarVideo({ cierreTexto: e.target.value })}
+          />
+        )}
+      </div>
       <label className="flex flex-col gap-[6px]">
         <span className="text-[14px]">Web o usuario (aparece al final de los videos)</span>
         <input className={campo} value={web} onChange={(e) => setWeb(e.target.value)} placeholder="lamorochacafe.com o @lamorocha" />
@@ -422,7 +492,7 @@ const KitMarca: FC<{
           disabled={guardando}
           onClick={async () => {
             setGuardando(true);
-            await onGuardar({ colorFondo, colorTexto, colorAcento, logoPath: logoPath || null, web, tono });
+            await onGuardar({ colorFondo, colorTexto, colorAcento, logoPath: logoPath || null, web, tono, video });
             setGuardando(false);
             cerrar();
           }}
@@ -653,59 +723,209 @@ const LineaDeTiempo: FC<{
   );
 };
 
+// ---------- Línea de tiempo del video final (igual que la composición "edicion" de Remotion) ----------
+const FPS_ED = 30;
+const CIERRE_SEG_ED = 2.5;
+
+const tramosFinal = (duracionBase: number, cortes: Tramo[]) => {
+  const total = Math.max(0, duracionBase || 0);
+  const orden = [...cortes]
+    .map(([a, b]) => [Math.max(0, a), Math.min(total, b)] as Tramo)
+    .filter(([a, b]) => b - a > 0.01)
+    .sort((x, y) => x[0] - y[0]);
+  const quedan: Tramo[] = [];
+  let previo = 0;
+  for (const [a, b] of orden) {
+    if (a > previo) quedan.push([previo, a]);
+    previo = Math.max(previo, b);
+  }
+  if (total > previo) quedan.push([previo, total]);
+  let desde = 0;
+  return quedan
+    .map(([a, b]) => {
+      const frames = Math.round(b * FPS_ED) - Math.round(a * FPS_ED);
+      const t = { a, b, desde, frames };
+      desde += frames;
+      return t;
+    })
+    .filter((t) => t.frames > 0);
+};
+const frameABaseEd = (duracionBase: number, cortes: Tramo[], frame: number) => {
+  for (const t of tramosFinal(duracionBase, cortes)) {
+    if (frame >= t.desde && frame < t.desde + t.frames) return t.a + (frame - t.desde) / FPS_ED;
+  }
+  return null;
+};
+const baseAFrameEd = (duracionBase: number, cortes: Tramo[], s: number) => {
+  const tramos = tramosFinal(duracionBase, cortes);
+  for (const t of tramos) {
+    if (s < t.a) return t.desde;
+    if (s < t.b) return t.desde + Math.floor((s - t.a) * FPS_ED);
+  }
+  const u = tramos[tramos.length - 1];
+  return u ? u.desde + u.frames - 1 : 0;
+};
+/** Palabras con su tiempo (las de la transcripción si coinciden con el texto; si no, repartidas). */
+const palabrasDeCue = (c: Subtitulo) => {
+  const textos = c.texto.trim().split(/\s+/).filter(Boolean);
+  if (c.palabras && c.palabras.length === textos.length) return c.palabras.map((p, k) => ({ ...p, t: textos[k] }));
+  const largo = textos.reduce((s, w) => s + w.length + 1, 0) || 1;
+  let t = c.inicio;
+  return textos.map((w) => {
+    const d = ((c.fin - c.inicio) * (w.length + 1)) / largo;
+    const p = { i: t, f: t + d, t: w };
+    t += d;
+    return p;
+  });
+};
+
+interface EdicionEd {
+  subtitulos: boolean;
+  estilo: string;
+  posicion: 'abajo' | 'centro' | 'arriba';
+  karaoke: boolean;
+  gancho: string;
+  cierre: { activo: boolean; texto: string; web: string };
+}
+
+const Interruptor: FC<{ activo: boolean; onCambio: (v: boolean) => void; texto: string }> = ({ activo, onCambio, texto }) => (
+  <label className="flex items-center gap-[10px] text-[14px] cursor-pointer w-fit select-none">
+    <button
+      type="button"
+      onClick={() => onCambio(!activo)}
+      className={`w-[38px] h-[22px] rounded-full relative transition-colors ${activo ? 'bg-[#0E82EC]' : 'bg-newTableBorder'}`}
+    >
+      <span
+        className={`absolute top-[3px] w-[16px] h-[16px] rounded-full bg-white transition-all ${activo ? 'start-[19px]' : 'start-[3px]'}`}
+      />
+    </button>
+    {texto}
+  </label>
+);
+
 /**
- * Editor sobre el video: se reproduce con los subtítulos encima, se toca un subtítulo para corregirlo,
- * se cortan tramos arrastrando en la línea de tiempo y todo se puede deshacer.
+ * Editor de video. La vista previa es la MISMA composición de Remotion con la que se genera el video final
+ * (va en un iframe), así lo que se ve es exactamente lo que sale. Cortes en la línea de tiempo o desde el texto,
+ * subtítulos (se tocan para corregirlos), diseño, y todo se guarda solo.
  */
 const EditorSubtitulos: FC<{
   trabajoId: string;
   trabajo: EstadoTrabajo;
   estilos: Estilo[];
   cuentas: Cuenta[];
+  marca?: Marca | null;
+  clienteNombre?: string;
   clienteInicial?: string | null;
   onGenerar: (datos: {
     cues: Subtitulo[];
-    estilo: string;
-    posicion: string;
     cortes: Tramo[];
-    sinSubtitulos: boolean;
+    edicion: EdicionEd;
     publicar: { cuenta: string; indicaciones: string } | null;
   }) => Promise<boolean>;
   cerrar: () => void;
-}> = ({ trabajoId, trabajo, estilos, cuentas, clienteInicial, onGenerar, cerrar }) => {
+}> = ({ trabajoId, trabajo, estilos, cuentas, marca, clienteNombre, clienteInicial, onGenerar, cerrar }) => {
   const { backendUrl } = useVariables();
   const fetch = useFetch();
-  const [conSubtitulos, setConSubtitulos] = useState(trabajo.opciones?.subtitulos !== false);
-  const [publicar, setPublicar] = useState(trabajo.tipo === 'automatico');
+  const duracionBase = Number(trabajo.duracionBase || trabajo.detalle?.duracion_final || 0);
+  const [ed, setEdCrudo] = useState<EstadoEditor>({ cues: trabajo.cues || [], cortes: (trabajo.cortes as Tramo[]) || [] });
+  const [historial, setHistorial] = useState<EstadoEditor[]>([]);
+  const [edicion, setEdicion] = useState<EdicionEd>({
+    subtitulos: trabajo.edicion?.subtitulos ?? true,
+    estilo: trabajo.edicion?.estilo || 'clasico',
+    posicion: trabajo.edicion?.posicion || 'abajo',
+    karaoke: trabajo.edicion?.karaoke ?? true,
+    gancho: trabajo.edicion?.gancho || '',
+    cierre: {
+      activo: trabajo.edicion?.cierre?.activo ?? true,
+      texto: trabajo.edicion?.cierre?.texto ?? 'Escribinos',
+      web: trabajo.edicion?.cierre?.web ?? marca?.web ?? '',
+    },
+  });
+  const [publicar, setPublicar] = useState(trabajo.tipo === 'automatico' || !!trabajo.opciones?.cuenta);
   const [cuenta, setCuenta] = useState(
     trabajo.opciones?.cuenta ||
       (cuentas.some((c) => c.id === clienteInicial) ? (clienteInicial as string) : cuentas[0]?.id || '')
   );
   const [indicaciones, setIndicaciones] = useState(trabajo.opciones?.indicaciones || '');
-  const [ed, setEdCrudo] = useState<EstadoEditor>({ cues: trabajo.cues || [], cortes: [] });
-  const [historial, setHistorial] = useState<EstadoEditor[]>([]);
-  const [estilo, setEstilo] = useState(trabajo.opciones?.estilo || 'clasico');
-  const [posicion, setPosicion] = useState(trabajo.opciones?.posicion || 'abajo');
+  const [panel, setPanel] = useState<'texto' | 'diseno'>('texto');
   const [elegido, setElegido] = useState<number | null>(null);
   const [editandoEnVideo, setEditandoEnVideo] = useState(false);
   const [seleccion, setSeleccion] = useState<Tramo | null>(null);
+  const [selPalabras, setSelPalabras] = useState<{ a: [number, number]; b: [number, number] } | null>(null);
+  const arrastrando = useRef(false);
   const [corteElegido, setCorteElegido] = useState<number | null>(null);
-  const [tiempo, setTiempo] = useState(0);
-  const [duracion, setDuracion] = useState(trabajo.detalle?.duracion_final || 0);
+  const [frame, setFrame] = useState(0);
   const [picos, setPicos] = useState<number[]>([]);
   const [reproduciendo, setReproduciendo] = useState(false);
-  const [errorVideo, setErrorVideo] = useState(false);
+  const [listo, setListo] = useState(false);
   const [aviso, setAviso] = useState('');
+  const [guardado, setGuardado] = useState<'' | 'guardando' | 'guardado'>('');
   const [enviando, setEnviando] = useState(false);
-  const video = useRef<HTMLVideoElement>(null);
+  const iframe = useRef<HTMLIFrameElement>(null);
   const lista = useRef<HTMLDivElement>(null);
   const antesDeEscribir = useRef<EstadoEditor | null>(null);
-  const finEscucha = useRef<number | null>(null);
+  const primeraVez = useRef(true);
   const { cues, cortes } = ed;
-  const est = estilos.find((e) => e.id === estilo);
-  const src = `${backendUrl}/cns/trabajos/${encodeURIComponent(trabajoId)}/video`;
-  const enCorte = (s: number) => cortes.find(([a, b]) => s >= a && s < b);
+  const est = estilos.find((e) => e.id === edicion.estilo) || estilos[0];
+  const tiempo = frameABaseEd(duracionBase, cortes, frame) ?? duracionBase;
+  const cuerpoFrames = tramosFinal(duracionBase, cortes).reduce((s, t) => s + t.frames, 0);
+  const totalFrames = cuerpoFrames + (edicion.cierre.activo ? Math.round(CIERRE_SEG_ED * FPS_ED) : 0);
   const cortado = cortes.reduce((t, [a, b]) => t + (b - a), 0);
+
+  const enviar = (m: any) => iframe.current?.contentWindow?.postMessage({ cns: 'editor', ...m }, window.location.origin);
+
+  // Props de la composición: lo mismo que usa el render final
+  const props = useMemo(
+    () => ({
+      video: `${backendUrl}/cns/trabajos/${encodeURIComponent(trabajoId)}/video`,
+      duracionBase,
+      cortes,
+      cues,
+      subtitulos: edicion.subtitulos,
+      estilo: est
+        ? { texto: est.texto, borde: est.borde, caja: est.caja, negrita: est.negrita }
+        : { texto: '#ffffff', borde: '#000000', caja: null, negrita: true },
+      posicion: edicion.posicion,
+      karaoke: edicion.karaoke,
+      gancho: edicion.gancho,
+      cierre: edicion.cierre,
+      marca: marca
+        ? {
+            colorFondo: marca.colorFondo,
+            colorTexto: marca.colorTexto,
+            colorAcento: marca.colorAcento,
+            logo: marca.logoPath || undefined,
+            fuente: marca.fuentePath || undefined,
+            nombre: clienteNombre,
+          }
+        : undefined,
+    }),
+    [cues, cortes, edicion, est, marca, duracionBase]
+  );
+
+  useEffect(() => {
+    if (listo) enviar({ tipo: 'props', props });
+  }, [props, listo]);
+
+  // Mensajes del reproductor
+  useEffect(() => {
+    const recibir = (ev: MessageEvent) => {
+      if (ev.origin !== window.location.origin || ev.data?.cns !== 'editor') return;
+      const m = ev.data;
+      if (m.tipo === 'listo') {
+        setListo(true);
+        enviar({ tipo: 'props', props });
+      }
+      if (m.tipo === 'frame') setFrame(m.frame);
+      if (m.tipo === 'estado') setReproduciendo(!!m.reproduciendo);
+      if (m.tipo === 'subtitulo' && typeof m.i === 'number') {
+        setElegido(m.i);
+        setEditandoEnVideo(true);
+      }
+    };
+    window.addEventListener('message', recibir);
+    return () => window.removeEventListener('message', recibir);
+  }, [props]);
 
   useEffect(() => {
     fetch(`/cns/trabajos/${encodeURIComponent(trabajoId)}/ondas`)
@@ -714,7 +934,24 @@ const EditorSubtitulos: FC<{
       .catch(() => null);
   }, [trabajoId]);
 
-  // Cada cambio guarda cómo estaba antes, para poder deshacer
+  // Se guarda solo
+  useEffect(() => {
+    if (primeraVez.current) {
+      primeraVez.current = false;
+      return;
+    }
+    setGuardado('guardando');
+    const t = setTimeout(async () => {
+      const r = await fetch(`/cns/trabajos/${encodeURIComponent(trabajoId)}/borrador`, {
+        method: 'PUT',
+        body: JSON.stringify({ cues, cortes, edicion }),
+      }).catch(() => null);
+      setGuardado(r?.ok ? 'guardado' : '');
+    }, 1200);
+    return () => clearTimeout(t);
+  }, [cues, cortes, edicion]);
+
+  // Historial para deshacer
   const setEd = (nuevo: Partial<EstadoEditor>) => {
     setHistorial((h) => [...h.slice(-99), ed]);
     setEdCrudo({ ...ed, ...nuevo });
@@ -736,57 +973,26 @@ const EditorSubtitulos: FC<{
     setCorteElegido(null);
   };
 
-  const actual = cues.findIndex((c) => tiempo >= c.inicio && tiempo < c.fin);
-  const enPantalla = editandoEnVideo && elegido !== null ? elegido : enCorte(tiempo) ? -1 : actual;
-
   const ir = (s: number) => {
-    const t = Math.min(duracion || s, Math.max(0, s));
-    if (video.current) video.current.currentTime = t;
-    setTiempo(t);
+    const f = baseAFrameEd(duracionBase, cortes, Math.max(0, s));
+    setFrame(f);
+    enviar({ tipo: 'ir', frame: f });
   };
-  const elegir = (i: number, saltar = true) => {
+  const elegir = (i: number) => {
     setElegido(i);
     setCorteElegido(null);
-    if (saltar && cues[i]) ir(cues[i].inicio + 0.01);
+    if (cues[i]) ir(cues[i].inicio + 0.01);
   };
   const reproducir = () => {
-    const v = video.current;
-    if (!v) return;
     setEditandoEnVideo(false);
-    finEscucha.current = null;
-    if (v.paused) v.play().catch(() => null);
-    else v.pause();
+    enviar({ tipo: 'alternar' });
   };
   const reproducirTramo = (a: number, b: number) => {
-    const v = video.current;
-    if (!v) return;
     setEditandoEnVideo(false);
-    v.currentTime = a;
-    finEscucha.current = b;
-    v.play().catch(() => null);
+    enviar({ tipo: 'tramo', desde: baseAFrameEd(duracionBase, cortes, a), hasta: baseAFrameEd(duracionBase, cortes, b) });
   };
 
-  // Mientras se reproduce: cursor suave, saltear lo cortado y frenar al final de "escuchar"
-  useEffect(() => {
-    if (!reproduciendo) return;
-    let id = 0;
-    const paso = () => {
-      const v = video.current;
-      if (v) {
-        const t = v.currentTime;
-        const c = cortes.find(([a, b]) => t >= a && t < b - 0.02);
-        if (c && finEscucha.current === null) v.currentTime = c[1];
-        if (finEscucha.current !== null && t >= finEscucha.current) {
-          v.pause();
-          finEscucha.current = null;
-        }
-        setTiempo(v.currentTime);
-      }
-      id = requestAnimationFrame(paso);
-    };
-    id = requestAnimationFrame(paso);
-    return () => cancelAnimationFrame(id);
-  }, [reproduciendo, cortes]);
+  const actual = cues.findIndex((c) => tiempo >= c.inicio && tiempo < c.fin);
 
   const cambiarTiempo = (i: number, cambio: Partial<Subtitulo>) =>
     setCues(cues.map((c, j) => (j === i ? { ...c, ...cambio } : c)));
@@ -799,10 +1005,10 @@ const EditorSubtitulos: FC<{
   const agregarAca = () => {
     const t = redondo(tiempo);
     const sig = cues.find((c) => c.inicio > t);
-    const nuevo = { inicio: t, fin: redondo(Math.min(t + 1.5, sig?.inicio ?? t + 1.5, duracion || t + 1.5)), texto: '' };
+    const nuevo = { inicio: t, fin: redondo(Math.min(t + 1.5, sig?.inicio ?? t + 1.5, duracionBase || t + 1.5)), texto: '' };
     const l = [...cues, nuevo].sort((a, b) => a.inicio - b.inicio);
     setCues(l);
-    video.current?.pause();
+    enviar({ tipo: 'pausa' });
     setElegido(l.indexOf(nuevo));
     setEditandoEnVideo(true);
   };
@@ -813,27 +1019,30 @@ const EditorSubtitulos: FC<{
       setAviso('Para partir una línea, poné el cursor dentro de esa línea');
       return;
     }
-    const palabras = c.texto.split(/\s+/);
-    const corte = Math.max(1, Math.round(palabras.length * ((t - c.inicio) / (c.fin - c.inicio))));
+    const pal = palabrasDeCue(c);
+    const corte = Math.max(1, pal.findIndex((w) => w.i >= t) === -1 ? pal.length - 1 : pal.findIndex((w) => w.i >= t));
     setCues([
       ...cues.slice(0, i),
-      { inicio: c.inicio, fin: t, texto: palabras.slice(0, corte).join(' ') },
-      { inicio: t, fin: c.fin, texto: palabras.slice(corte).join(' ') },
+      { inicio: c.inicio, fin: t, texto: pal.slice(0, corte).map((w) => w.t).join(' '), palabras: pal.slice(0, corte) },
+      { inicio: t, fin: c.fin, texto: pal.slice(corte).map((w) => w.t).join(' '), palabras: pal.slice(corte) },
       ...cues.slice(i + 1),
     ]);
   };
 
   // Cortes
-  const quitarSeleccion = () => {
-    if (!seleccion) return;
-    const nuevos = unirTramos([...cortes, [redondo(seleccion[0]), redondo(seleccion[1])]]);
-    const quedan = (duracion || 0) - nuevos.reduce((t, [a, b]) => t + (b - a), 0);
-    if (duracion && quedan < 0.5) {
+  const cortar = (a: number, b: number, texto?: string) => {
+    const nuevos = unirTramos([...cortes, [redondo(a), redondo(b)]]);
+    const quedan = duracionBase - nuevos.reduce((t, [x, y]) => t + (y - x), 0);
+    if (quedan < 0.5) {
       setAviso('No podés cortar todo el video');
       return;
     }
     setEd({ cortes: nuevos });
-    setAviso(`Cortaste ${(seleccion[1] - seleccion[0]).toFixed(1)} s`);
+    setAviso(texto ? `Cortaste "${texto.slice(0, 40)}"` : `Cortaste ${(b - a).toFixed(1)} s`);
+  };
+  const quitarSeleccion = () => {
+    if (!seleccion) return;
+    cortar(seleccion[0], seleccion[1]);
     setSeleccion(null);
     ir(seleccion[1]);
   };
@@ -843,9 +1052,41 @@ const EditorSubtitulos: FC<{
   };
   const marcar = (lado: 'desde' | 'hasta') => {
     const t = redondo(tiempo);
-    const [a, b] = seleccion || [t, Math.min(duracion || t + 1, t + 1)];
+    const [a, b] = seleccion || [t, Math.min(duracionBase || t + 1, t + 1)];
     setSeleccion(lado === 'desde' ? [Math.min(t, b - 0.05), b] : [Math.min(a, t - 0.05), Math.max(t, a + 0.05)]);
   };
+
+  // Cortar desde el texto: palabras elegidas arrastrando
+  const ordenPal = (x: [number, number], y: [number, number]) =>
+    x[0] < y[0] || (x[0] === y[0] && x[1] <= y[1]) ? [x, y] : [y, x];
+  const palabrasElegidas = () => {
+    if (!selPalabras) return [];
+    const [a, b] = ordenPal(selPalabras.a, selPalabras.b);
+    const res: { i: number; f: number; t: string }[] = [];
+    for (let ci = a[0]; ci <= b[0]; ci++) {
+      const pal = cues[ci] ? palabrasDeCue(cues[ci]) : [];
+      pal.forEach((w, k) => {
+        if ((ci > a[0] || k >= a[1]) && (ci < b[0] || k <= b[1])) res.push(w);
+      });
+    }
+    return res;
+  };
+  const enSel = (ci: number, k: number) => {
+    if (!selPalabras) return false;
+    const [a, b] = ordenPal(selPalabras.a, selPalabras.b);
+    return (ci > a[0] || (ci === a[0] && k >= a[1])) && (ci < b[0] || (ci === b[0] && k <= b[1]));
+  };
+  const cortarPalabras = () => {
+    const pal = palabrasElegidas();
+    if (!pal.length) return;
+    cortar(Math.max(0, pal[0].i - 0.04), pal[pal.length - 1].f + 0.04, pal.map((w) => w.t).join(' '));
+    setSelPalabras(null);
+  };
+  useEffect(() => {
+    const soltar = () => (arrastrando.current = false);
+    window.addEventListener('mouseup', soltar);
+    return () => window.removeEventListener('mouseup', soltar);
+  }, []);
 
   // Seguir el video con la lista
   useEffect(() => {
@@ -853,7 +1094,7 @@ const EditorSubtitulos: FC<{
     lista.current?.querySelector(`[data-linea="${actual}"]`)?.scrollIntoView({ block: 'nearest' });
   }, [actual, reproduciendo]);
 
-  // Atajos: espacio reproduce/pausa, Ctrl+Z deshace, Supr corta la selección (fuera de los campos de texto)
+  // Atajos: espacio, Ctrl+Z, Supr (fuera de los campos de texto)
   useEffect(() => {
     const tecla = (e: KeyboardEvent) => {
       const escribiendo = ['INPUT', 'TEXTAREA', 'SELECT'].includes((e.target as HTMLElement)?.tagName);
@@ -864,83 +1105,68 @@ const EditorSubtitulos: FC<{
       } else if (e.code === 'Space') {
         e.preventDefault();
         reproducir();
-      } else if ((e.key === 'Delete' || e.key === 'Backspace') && seleccion) {
-        e.preventDefault();
-        quitarSeleccion();
+      } else if (e.key === 'Delete' || e.key === 'Backspace') {
+        if (seleccion) {
+          e.preventDefault();
+          quitarSeleccion();
+        } else if (selPalabras) {
+          e.preventDefault();
+          cortarPalabras();
+        }
       }
     };
     window.addEventListener('keydown', tecla);
     return () => window.removeEventListener('keydown', tecla);
-  }, [ed, historial, seleccion, duracion]);
+  }, [ed, historial, seleccion, selPalabras, duracionBase]);
 
   const sel = elegido !== null ? cues[elegido] : undefined;
-  const lugar =
-    posicion === 'arriba' ? 'top-[10%]' : posicion === 'centro' ? 'top-1/2 -translate-y-1/2' : 'bottom-[12%]';
+  const lugarEdicion =
+    edicion.posicion === 'arriba' ? 'top-[14%]' : edicion.posicion === 'centro' ? 'top-[42%]' : 'bottom-[20%]';
+  const elegidas = palabrasElegidas();
+  const cambiarEdicion = (c: Partial<EdicionEd>) => setEdicion((e) => ({ ...e, ...c }));
 
   return (
-    <div className="flex flex-col gap-[14px] w-[min(1060px,92vw)]">
-      <div className="text-[13px] opacity-70">
-        Dale play y mirá si los subtítulos van con lo que se escucha. Tocá un subtítulo para corregirlo. Para cortar,
-        arrastrá sobre la línea de tiempo y tocá «Quitar tramo».
+    <div className="flex flex-col gap-[14px] w-full">
+      <div className="flex flex-wrap items-center justify-between gap-[8px] text-[13px]">
+        <span className="opacity-70">
+          La vista previa es exactamente el video que sale. Tocá un subtítulo para corregirlo; para cortar, arrastrá sobre
+          las palabras o sobre la línea de tiempo.
+        </span>
+        <span className="opacity-60">{guardado === 'guardando' ? 'Guardando…' : guardado === 'guardado' ? 'Guardado ✓' : ''}</span>
       </div>
-      <div className="grid grid-cols-1 md:grid-cols-[minmax(220px,300px)_1fr] gap-[18px]">
-        {/* Video con los subtítulos encima */}
+      <div className="grid grid-cols-1 lg:grid-cols-[minmax(240px,330px)_1fr] gap-[18px]">
+        {/* Reproductor (misma composición que el render) */}
         <div className="flex flex-col gap-[8px]">
-          <div className="relative w-full aspect-[9/16] max-h-[56vh] mx-auto rounded-[10px] overflow-hidden bg-black">
-            {errorVideo ? (
-              <div className="absolute inset-0 flex items-center justify-center text-center p-[20px] text-[13px] text-white/70">
-                No se pudo cargar el video. Si pasaron más de 6 horas, hay que volver a generarlo.
-              </div>
-            ) : (
-              <video
-                ref={video}
-                src={src}
-                playsInline
-                preload="auto"
-                className="absolute inset-0 w-full h-full object-contain cursor-pointer"
-                onClick={reproducir}
-                onTimeUpdate={(e) => !reproduciendo && setTiempo(e.currentTarget.currentTime)}
-                onLoadedMetadata={(e) => setDuracion(e.currentTarget.duration || duracion)}
-                onPlay={() => setReproduciendo(true)}
-                onPause={() => setReproduciendo(false)}
-                onError={() => setErrorVideo(true)}
-              />
+          <div className="relative w-full aspect-[9/16] max-h-[64vh] mx-auto rounded-[10px] overflow-hidden bg-black">
+            <iframe
+              ref={iframe}
+              src={`${backendUrl}/cns/player/index.html`}
+              title="Vista previa"
+              className="absolute inset-0 w-full h-full border-0"
+            />
+            {!listo && (
+              <div className="absolute inset-0 flex items-center justify-center text-white/70 text-[13px]">Cargando la vista previa…</div>
             )}
-            {(conSubtitulos || editandoEnVideo) && enPantalla >= 0 && cues[enPantalla] && (
-              <div className={`absolute inset-x-[6%] ${lugar} flex justify-center`}>
-                {editandoEnVideo && elegido === enPantalla ? (
-                  <textarea
-                    autoFocus
-                    rows={2}
-                    className="w-full text-center text-[16px] leading-snug rounded-[6px] p-[6px] bg-black/70 text-white outline outline-2 outline-[#0E82EC] resize-none"
-                    value={cues[enPantalla].texto}
-                    onFocus={empezarAEscribir}
-                    onChange={(e) => escribir(enPantalla, e.target.value)}
-                    onBlur={() => {
-                      terminarDeEscribir();
-                      setEditandoEnVideo(false);
-                    }}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter' && !e.shiftKey) {
-                        e.preventDefault();
-                        (e.target as HTMLTextAreaElement).blur();
-                      }
-                    }}
-                  />
-                ) : (
-                  <span
-                    title="Tocá para corregir"
-                    onClick={() => {
-                      video.current?.pause();
-                      setElegido(enPantalla);
-                      setEditandoEnVideo(true);
-                    }}
-                    className="text-center text-[16px] leading-snug cursor-text hover:outline hover:outline-2 hover:outline-[#0E82EC] rounded-[4px]"
-                    style={estiloCss(est)}
-                  >
-                    {cues[enPantalla].texto || '(vacío)'}
-                  </span>
-                )}
+            {editandoEnVideo && elegido !== null && cues[elegido] && (
+              <div className={`absolute inset-x-[6%] ${lugarEdicion} flex justify-center`}>
+                <textarea
+                  autoFocus
+                  rows={2}
+                  className="w-full text-center text-[15px] leading-snug rounded-[6px] p-[6px] bg-black/80 text-white outline outline-2 outline-[#0E82EC] resize-none"
+                  value={cues[elegido].texto}
+                  onFocus={empezarAEscribir}
+                  onChange={(e) => escribir(elegido, e.target.value)}
+                  onBlur={() => {
+                    terminarDeEscribir();
+                    setEditandoEnVideo(false);
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' && !e.shiftKey) {
+                      e.preventDefault();
+                      (e.target as HTMLTextAreaElement).blur();
+                    }
+                  }}
+                />
               </div>
             )}
           </div>
@@ -948,7 +1174,7 @@ const EditorSubtitulos: FC<{
             <button className={`${boton} !w-[44px]`} onClick={reproducir} title="Reproducir o pausar (espacio)">
               {reproduciendo ? '❚❚' : '▶'}
             </button>
-            <button className={`${boton} flex-1`} onClick={agregarAca} title="Agrega un subtítulo en este momento del video">
+            <button className={`${boton} flex-1`} onClick={agregarAca} title="Agrega un subtítulo en este momento">
               + Subtítulo acá
             </button>
             <button className={`${boton} flex-1`} onClick={deshacer} disabled={!historial.length} title="Deshacer (Ctrl+Z)">
@@ -957,8 +1183,25 @@ const EditorSubtitulos: FC<{
           </div>
         </div>
 
-        {/* Lista de subtítulos */}
+        {/* Texto y diseño */}
         <div className="flex flex-col gap-[8px] min-w-0">
+          <div className="flex gap-[6px] p-[4px] rounded-[10px] bg-newBgColor border border-newTableBorder w-fit">
+            {[
+              ['texto', 'Texto y cortes'],
+              ['diseno', 'Diseño'],
+            ].map(([id, t]) => (
+              <button
+                key={id}
+                onClick={() => setPanel(id as any)}
+                className={`h-[30px] px-[12px] rounded-[8px] text-[13px] font-[600] ${
+                  panel === id ? 'bg-[#0E82EC] text-white' : 'hover:text-[#0E82EC]'
+                }`}
+              >
+                {t}
+              </button>
+            ))}
+          </div>
+
           {aviso && (
             <div className="flex items-center justify-between gap-[10px] px-[12px] py-[8px] rounded-[8px] bg-[#0E82EC]/10 text-[13px]">
               <span className="truncate">{aviso}</span>
@@ -972,98 +1215,205 @@ const EditorSubtitulos: FC<{
               </button>
             </div>
           )}
-          <div ref={lista} className="flex flex-col gap-[4px] max-h-[34vh] md:max-h-[40vh] overflow-y-auto pe-[6px]">
-            {cues.map((c, i) => {
-              const cortadoEntero = cortes.some(([a, b]) => c.inicio >= a && c.fin <= b);
-              return (
-                <div
-                  key={i}
-                  data-linea={i}
-                  onClick={() => elegir(i)}
-                  className={`flex gap-[10px] items-start px-[10px] py-[7px] rounded-[8px] border cursor-pointer transition-colors ${
-                    elegido === i
-                      ? 'border-[#0E82EC] bg-[#0E82EC]/10'
-                      : actual === i
-                      ? 'border-[#38BDF8]/60 bg-[#38BDF8]/5'
-                      : 'border-transparent hover:border-newTableBorder'
-                  } ${cortadoEntero ? 'opacity-40' : ''}`}
-                >
-                  <span className="text-[11px] tabular-nums opacity-50 pt-[3px] w-[38px] shrink-0">{fmtTiempo(c.inicio)}</span>
-                  {elegido === i ? (
-                    <textarea
-                      rows={2}
-                      className={`${campo} !py-[4px] text-[14px] flex-1`}
-                      value={c.texto}
-                      onClick={(e) => e.stopPropagation()}
-                      onFocus={empezarAEscribir}
-                      onChange={(e) => escribir(i, e.target.value)}
-                      onBlur={terminarDeEscribir}
-                    />
-                  ) : (
-                    <span className={`text-[14px] flex-1 ${c.texto.trim() ? '' : 'opacity-40 italic'} ${cortadoEntero ? 'line-through' : ''}`}>
-                      {c.texto || '(vacío)'}
-                    </span>
-                  )}
-                </div>
-              );
-            })}
-            {!cues.length && (
-              <div className="text-[13px] opacity-60 p-[10px]">No quedan subtítulos. Usá "Deshacer" o "+ Subtítulo acá".</div>
-            )}
-          </div>
 
-          {/* Herramientas de la línea elegida */}
-          {sel && elegido !== null && (
-            <div className="flex flex-col gap-[8px] p-[10px] rounded-[8px] border border-newTableBorder">
-              <div className="flex flex-wrap items-center gap-[6px] text-[12px]">
-                <span className="opacity-70 w-[52px]">Empieza</span>
-                <button className={`${boton} !h-[28px]`} onClick={() => cambiarTiempo(elegido, { inicio: redondo(Math.max(0, sel.inicio - 0.1)) })}>−0,1</button>
-                <span className="tabular-nums w-[46px] text-center">{fmtTiempo(sel.inicio)}</span>
-                <button className={`${boton} !h-[28px]`} onClick={() => cambiarTiempo(elegido, { inicio: redondo(Math.min(sel.fin - 0.1, sel.inicio + 0.1)) })}>+0,1</button>
-                <button className={`${boton} !h-[28px]`} title="Usar el momento del cursor" onClick={() => cambiarTiempo(elegido, { inicio: redondo(Math.min(tiempo, sel.fin - 0.1)) })}>
-                  Acá
-                </button>
-                <span className="opacity-70 w-[52px] ms-[10px]">Termina</span>
-                <button className={`${boton} !h-[28px]`} onClick={() => cambiarTiempo(elegido, { fin: redondo(Math.max(sel.inicio + 0.1, sel.fin - 0.1)) })}>−0,1</button>
-                <span className="tabular-nums w-[46px] text-center">{fmtTiempo(sel.fin)}</span>
-                <button className={`${boton} !h-[28px]`} onClick={() => cambiarTiempo(elegido, { fin: redondo(sel.fin + 0.1) })}>+0,1</button>
-                <button className={`${boton} !h-[28px]`} title="Usar el momento del cursor" onClick={() => cambiarTiempo(elegido, { fin: redondo(Math.max(tiempo, sel.inicio + 0.1)) })}>
-                  Acá
-                </button>
+          {panel === 'texto' ? (
+            <>
+              {elegidas.length > 0 && (
+                <div className="flex flex-wrap items-center gap-[8px] px-[12px] py-[8px] rounded-[8px] border border-red-400/50 text-[13px]">
+                  <span className="truncate max-w-[280px]">“{elegidas.map((w) => w.t).join(' ')}”</span>
+                  <button className={`${boton} !h-[28px]`} onClick={() => reproducirTramo(elegidas[0].i, elegidas[elegidas.length - 1].f)}>
+                    ▶ Escuchar
+                  </button>
+                  <button className={`${boton} !h-[28px] !border-red-400 text-red-400`} onClick={cortarPalabras} title="También con Supr">
+                    ✂ Cortar estas palabras
+                  </button>
+                  <button className={`${boton} !h-[28px]`} onClick={() => setSelPalabras(null)}>
+                    Cancelar
+                  </button>
+                </div>
+              )}
+              <div ref={lista} className="flex flex-col gap-[4px] max-h-[40vh] overflow-y-auto pe-[6px] select-none">
+                {cues.map((c, i) => {
+                  const pal = palabrasDeCue(c);
+                  return (
+                    <div
+                      key={i}
+                      data-linea={i}
+                      className={`flex gap-[10px] items-start px-[10px] py-[7px] rounded-[8px] border transition-colors ${
+                        elegido === i
+                          ? 'border-[#0E82EC] bg-[#0E82EC]/10'
+                          : actual === i
+                          ? 'border-[#38BDF8]/60 bg-[#38BDF8]/5'
+                          : 'border-transparent hover:border-newTableBorder'
+                      }`}
+                    >
+                      <button
+                        className="text-[11px] tabular-nums opacity-50 pt-[3px] w-[38px] shrink-0 text-start hover:opacity-100 hover:text-[#0E82EC]"
+                        title="Editar esta línea"
+                        onClick={() => elegir(i)}
+                      >
+                        {fmtTiempo(c.inicio)}
+                      </button>
+                      {elegido === i ? (
+                        <textarea
+                          rows={2}
+                          className={`${campo} !py-[4px] text-[14px] flex-1 select-text`}
+                          value={c.texto}
+                          onFocus={empezarAEscribir}
+                          onChange={(e) => escribir(i, e.target.value)}
+                          onBlur={terminarDeEscribir}
+                        />
+                      ) : (
+                        <span className="text-[14px] flex-1 leading-[1.7]">
+                          {pal.map((w, k) => {
+                            const cortada = cortes.some(([a, b]) => w.i >= a - 0.01 && w.f <= b + 0.01);
+                            return (
+                              <span
+                                key={k}
+                                onMouseDown={(e) => {
+                                  e.preventDefault();
+                                  arrastrando.current = true;
+                                  setSelPalabras({ a: [i, k], b: [i, k] });
+                                }}
+                                onMouseEnter={() => {
+                                  if (arrastrando.current) setSelPalabras((s) => (s ? { ...s, b: [i, k] } : s));
+                                }}
+                                onMouseUp={() => {
+                                  if (selPalabras && selPalabras.a[0] === i && selPalabras.a[1] === k) {
+                                    // clic sin arrastrar: ir a esa palabra
+                                    setSelPalabras(null);
+                                    ir(w.i + 0.01);
+                                  }
+                                }}
+                                className={`cursor-pointer rounded-[3px] px-[1px] ${
+                                  enSel(i, k) ? 'bg-red-400/30' : cortada ? 'line-through opacity-35' : 'hover:bg-[#0E82EC]/15'
+                                } ${actual === i && tiempo >= w.i && tiempo < w.f ? 'text-[#0E82EC] font-[600]' : ''}`}
+                              >
+                                {w.t}{' '}
+                              </span>
+                            );
+                          })}
+                          {!pal.length && <span className="opacity-40 italic">(vacío)</span>}
+                        </span>
+                      )}
+                    </div>
+                  );
+                })}
+                {!cues.length && (
+                  <div className="text-[13px] opacity-60 p-[10px]">No hay subtítulos. Usá «Deshacer» o «+ Subtítulo acá».</div>
+                )}
               </div>
-              <div className="flex flex-wrap gap-[6px]">
-                <button className={`${boton} !h-[30px]`} onClick={() => reproducirTramo(sel.inicio, sel.fin)}>
-                  ▶ Escuchar esta línea
-                </button>
-                <button className={`${boton} !h-[30px]`} onClick={() => partir(elegido)} title="Divide la línea donde está el cursor">
-                  Partir acá
-                </button>
-                <button className={`${boton} !h-[30px] text-red-400`} onClick={() => borrar(elegido)}>
-                  Borrar línea
-                </button>
-              </div>
+
+              {sel && elegido !== null && (
+                <div className="flex flex-col gap-[8px] p-[10px] rounded-[8px] border border-newTableBorder">
+                  <div className="flex flex-wrap items-center gap-[6px] text-[12px]">
+                    <span className="opacity-70 w-[52px]">Empieza</span>
+                    <button className={`${boton} !h-[28px]`} onClick={() => cambiarTiempo(elegido, { inicio: redondo(Math.max(0, sel.inicio - 0.1)) })}>−0,1</button>
+                    <span className="tabular-nums w-[46px] text-center">{fmtTiempo(sel.inicio)}</span>
+                    <button className={`${boton} !h-[28px]`} onClick={() => cambiarTiempo(elegido, { inicio: redondo(Math.min(sel.fin - 0.1, sel.inicio + 0.1)) })}>+0,1</button>
+                    <button className={`${boton} !h-[28px]`} title="Usar el momento del cursor" onClick={() => cambiarTiempo(elegido, { inicio: redondo(Math.min(tiempo, sel.fin - 0.1)) })}>
+                      Acá
+                    </button>
+                    <span className="opacity-70 w-[52px] ms-[10px]">Termina</span>
+                    <button className={`${boton} !h-[28px]`} onClick={() => cambiarTiempo(elegido, { fin: redondo(Math.max(sel.inicio + 0.1, sel.fin - 0.1)) })}>−0,1</button>
+                    <span className="tabular-nums w-[46px] text-center">{fmtTiempo(sel.fin)}</span>
+                    <button className={`${boton} !h-[28px]`} onClick={() => cambiarTiempo(elegido, { fin: redondo(sel.fin + 0.1) })}>+0,1</button>
+                    <button className={`${boton} !h-[28px]`} title="Usar el momento del cursor" onClick={() => cambiarTiempo(elegido, { fin: redondo(Math.max(tiempo, sel.inicio + 0.1)) })}>
+                      Acá
+                    </button>
+                  </div>
+                  <div className="flex flex-wrap gap-[6px]">
+                    <button className={`${boton} !h-[30px]`} onClick={() => reproducirTramo(sel.inicio, sel.fin)}>
+                      ▶ Escuchar esta línea
+                    </button>
+                    <button className={`${boton} !h-[30px]`} onClick={() => partir(elegido)}>
+                      Partir acá
+                    </button>
+                    <button className={`${boton} !h-[30px]`} onClick={() => setElegido(null)}>
+                      Listo
+                    </button>
+                    <button className={`${boton} !h-[30px] text-red-400`} onClick={() => borrar(elegido)}>
+                      Borrar línea
+                    </button>
+                  </div>
+                </div>
+              )}
+            </>
+          ) : (
+            <div className="flex flex-col gap-[14px] max-h-[52vh] overflow-y-auto pe-[6px]">
+              <Interruptor activo={edicion.subtitulos} onCambio={(v) => cambiarEdicion({ subtitulos: v })} texto="Subtítulos" />
+              {edicion.subtitulos && (
+                <>
+                  <SelectorEstilo
+                    estilos={estilos}
+                    estilo={edicion.estilo}
+                    posicion={edicion.posicion}
+                    onEstilo={(v) => cambiarEdicion({ estilo: v })}
+                    onPosicion={(v) => cambiarEdicion({ posicion: v as any })}
+                  />
+                  <Interruptor
+                    activo={edicion.karaoke}
+                    onCambio={(v) => cambiarEdicion({ karaoke: v })}
+                    texto="Resaltar palabra por palabra (con el color de acento de la marca)"
+                  />
+                </>
+              )}
+              <label className="flex flex-col gap-[6px]">
+                <span className="text-[14px]">Gancho (texto grande de los primeros 3 segundos; vacío = sin gancho)</span>
+                <input
+                  className={campo}
+                  maxLength={60}
+                  value={edicion.gancho}
+                  placeholder="Ej: El café que no te podés perder"
+                  onChange={(e) => cambiarEdicion({ gancho: e.target.value })}
+                />
+              </label>
+              <Interruptor
+                activo={edicion.cierre.activo}
+                onCambio={(v) => cambiarEdicion({ cierre: { ...edicion.cierre, activo: v } })}
+                texto="Cierre con la marca (logo, frase y web, 2,5 s al final)"
+              />
+              {edicion.cierre.activo && (
+                <div className="flex gap-[10px] flex-wrap">
+                  <input
+                    className={`${campo} !w-[200px]`}
+                    maxLength={60}
+                    value={edicion.cierre.texto}
+                    placeholder="Frase del cierre"
+                    onChange={(e) => cambiarEdicion({ cierre: { ...edicion.cierre, texto: e.target.value } })}
+                  />
+                  <input
+                    className={`${campo} !w-[220px]`}
+                    maxLength={60}
+                    value={edicion.cierre.web}
+                    placeholder="Web o usuario"
+                    onChange={(e) => cambiarEdicion({ cierre: { ...edicion.cierre, web: e.target.value } })}
+                  />
+                </div>
+              )}
+              {!marca && (
+                <div className="text-[12px] opacity-60">
+                  Este video no tiene cliente: usa los colores y el logo de CNS. Asignale un cliente en «Datos» para usar su
+                  marca.
+                </div>
+              )}
             </div>
           )}
         </div>
       </div>
 
-      {/* Línea de tiempo y cortes */}
+      {/* Línea de tiempo */}
       <div className="flex flex-col gap-[8px]">
         <div className="flex flex-wrap items-center justify-between gap-[8px] text-[12px]">
           <span className="tabular-nums">
-            <b>{fmtTiempo(tiempo)}</b> / {fmtTiempo(duracion)}
-            {cortado > 0 && (
-              <span className="opacity-70">
-                {' '}
-                · cortaste {cortado.toFixed(1)} s · el video va a durar {fmtTiempo(Math.max(0, duracion - cortado))}
-              </span>
-            )}
+            <b>{fmtTiempo(frame / FPS_ED)}</b> / {fmtTiempo(totalFrames / FPS_ED)}
+            {cortado > 0 && <span className="opacity-70"> · cortaste {cortado.toFixed(1)} s</span>}
           </span>
           <span className="flex flex-wrap gap-[6px]">
-            <button className={`${boton} !h-[28px]`} onClick={() => marcar('desde')} title="El tramo a cortar empieza donde está el cursor">
+            <button className={`${boton} !h-[28px]`} onClick={() => marcar('desde')}>
               [ Desde acá
             </button>
-            <button className={`${boton} !h-[28px]`} onClick={() => marcar('hasta')} title="El tramo a cortar termina donde está el cursor">
+            <button className={`${boton} !h-[28px]`} onClick={() => marcar('hasta')}>
               Hasta acá ]
             </button>
             {seleccion && (
@@ -1071,7 +1421,7 @@ const EditorSubtitulos: FC<{
                 <button className={`${boton} !h-[28px]`} onClick={() => reproducirTramo(seleccion[0], seleccion[1])}>
                   ▶ Escuchar tramo
                 </button>
-                <button className={`${boton} !h-[28px] !border-red-400 text-red-400`} onClick={quitarSeleccion} title="También con la tecla Supr">
+                <button className={`${boton} !h-[28px] !border-red-400 text-red-400`} onClick={quitarSeleccion}>
                   ✂ Quitar tramo ({(seleccion[1] - seleccion[0]).toFixed(1)} s)
                 </button>
                 <button className={`${boton} !h-[28px]`} onClick={() => setSeleccion(null)}>
@@ -1087,7 +1437,7 @@ const EditorSubtitulos: FC<{
           </span>
         </div>
         <LineaDeTiempo
-          duracion={duracion}
+          duracion={duracionBase}
           tiempo={tiempo}
           picos={picos}
           cues={cues}
@@ -1103,24 +1453,12 @@ const EditorSubtitulos: FC<{
       </div>
 
       <div className="flex flex-col gap-[10px] p-[14px] rounded-[10px] border border-newTableBorder">
-        <label className="flex items-center gap-[10px] text-[14px] font-[600] cursor-pointer w-fit">
-          <input type="checkbox" checked={conSubtitulos} onChange={(e) => setConSubtitulos(e.target.checked)} />
-          Poner subtítulos en el video
-        </label>
-        {conSubtitulos ? (
-          <SelectorEstilo estilos={estilos} estilo={estilo} posicion={posicion} onEstilo={setEstilo} onPosicion={setPosicion} />
-        ) : (
-          <div className="text-[13px] opacity-70">El video sale solo con tus cortes, sin texto encima.</div>
-        )}
-      </div>
-
-      <div className="flex flex-col gap-[10px] p-[14px] rounded-[10px] border border-newTableBorder">
         <span className="text-[14px] font-[600]">Al terminar</span>
         <label className="flex items-center gap-[10px] text-[14px] cursor-pointer w-fit">
           <input type="radio" checked={!publicar} onChange={() => setPublicar(false)} />
           Guardar el video en la biblioteca
         </label>
-        <label className={`flex items-center gap-[10px] text-[14px] w-fit ${cuentas.length ? 'cursor-pointer' : 'opacity-50'}`}>
+        <label className={`flex flex-wrap items-center gap-[10px] text-[14px] w-fit ${cuentas.length ? 'cursor-pointer' : 'opacity-50'}`}>
           <input type="radio" disabled={!cuentas.length} checked={publicar} onChange={() => setPublicar(true)} />
           Guardarlo y dejar un borrador en cada red de
           <select
@@ -1139,7 +1477,6 @@ const EditorSubtitulos: FC<{
             ))}
           </select>
         </label>
-        {!cuentas.length && <span className="text-[12px] opacity-60">Conectá redes para poder dejar borradores.</span>}
         {publicar && (
           <>
             <textarea
@@ -1150,27 +1487,26 @@ const EditorSubtitulos: FC<{
               onChange={(e) => setIndicaciones(e.target.value)}
             />
             <span className="text-[12px] opacity-60">
-              La IA escribe un texto para cada red. Quedan como borradores en el calendario: nada se publica solo.
+              Quedan como borradores para mañana a las 19 en el calendario: los revisás y los programás. Nada se publica solo.
+              Si volvés a generar, se reemplazan.
             </span>
           </>
         )}
       </div>
 
       <div className="flex justify-end gap-[8px]">
-        <button className={boton} onClick={cerrar} title="Lo que hiciste se pierde; el video preparado queda 6 horas">
+        <button className={boton} onClick={cerrar} title="Lo que hiciste queda guardado">
           Cerrar
         </button>
         <button
           className={botonPrincipal}
-          disabled={enviando || (conSubtitulos && !cues.some((c) => c.texto.trim())) || (publicar && !cuenta)}
+          disabled={enviando || (publicar && !cuenta)}
           onClick={async () => {
             setEnviando(true);
             const ok = await onGenerar({
               cues,
-              estilo,
-              posicion,
               cortes,
-              sinSubtitulos: !conSubtitulos,
+              edicion,
               publicar: publicar && cuenta ? { cuenta, indicaciones } : null,
             });
             setEnviando(false);
@@ -1240,14 +1576,14 @@ const OpcionesClips: FC<{ estilos: Estilo[]; onEmpezar: (op: any) => Promise<voi
   const [estilo, setEstilo] = useState('clasico');
   const [posicion, setPosicion] = useState('abajo');
   const [cortar, setCortar] = useState(true);
-  const [vertical, setVertical] = useState(true);
   const [instruccion, setInstruccion] = useState('');
   const [enviando, setEnviando] = useState(false);
   return (
     <div className="flex flex-col gap-[16px]">
       <div className="text-[13px] opacity-70">
-        La IA lee lo que se dice y elige los mejores momentos, distintos entre sí, para que cada clip se entienda solo. No
-        agrega efectos. Si el video no da para tantos clips, arma menos.
+        La IA lee lo que se dice y elige los mejores momentos, distintos entre sí, para que cada clip se entienda solo. Cada
+        clip sale vertical, con los subtítulos, el gancho y el cierre de la marca del cliente. Si el video no da para
+        tantos clips, arma menos.
       </div>
       <div className="flex flex-wrap gap-[12px]">
         <label className="flex flex-col gap-[6px] w-[120px]">
@@ -1273,10 +1609,6 @@ const OpcionesClips: FC<{ estilos: Estilo[]; onEmpezar: (op: any) => Promise<voi
           Sacar silencios y muletillas (eh, em, mmm) dentro de cada clip
         </label>
         <label className="flex items-center gap-[10px] text-[14px] cursor-pointer">
-          <input type="checkbox" checked={vertical} onChange={(e) => setVertical(e.target.checked)} />
-          Pasar a vertical (9:16) si el video es horizontal
-        </label>
-        <label className="flex items-center gap-[10px] text-[14px] cursor-pointer">
           <input type="checkbox" checked={subtitulos} onChange={(e) => setSubtitulos(e.target.checked)} />
           Poner subtítulos
         </label>
@@ -1300,7 +1632,7 @@ const OpcionesClips: FC<{ estilos: Estilo[]; onEmpezar: (op: any) => Promise<voi
           disabled={enviando}
           onClick={async () => {
             setEnviando(true);
-            await onEmpezar({ maximo, largo, subtitulos, estilo, posicion, cortarSilencios: cortar, vertical, instruccion });
+            await onEmpezar({ maximo, largo, subtitulos, estilo, posicion, cortarSilencios: cortar, instruccion });
             setEnviando(false);
           }}
         >
@@ -1334,10 +1666,33 @@ const EditorVideo: FC<{
   const [pestana, setPestana] = useState<Pestana>(esVid ? 'editar' : 'datos');
   const [trabajoId, setTrabajoId] = useState<string | null>(trabajoInicial || null);
   const [estado, setEstado] = useState<EstadoTrabajo | null>(null);
+  const [buscando, setBuscando] = useState(!trabajoInicial && !!medio && esVid);
   const [cortar, setCortar] = useState(true);
   const [empezando, setEmpezando] = useState(false);
   const estadoRef = useRef<EstadoTrabajo | null>(null);
-  const cliente = medio?.customerId || null;
+  const cliente = medio?.customerId || estado?.opciones?.cliente || null;
+  const clienteDatos = clientes.find((c) => c.id === cliente);
+
+  useEffect(() => {
+    if (trabajoInicial || !medio || !esVid) return;
+    (async () => {
+      try {
+        const r = await fetch(`/cns/medios/${encodeURIComponent(medio.id)}/trabajo`);
+        if (r.ok) {
+          const j = await r.json();
+          if (j?.id) {
+            if (j.estado !== 'procesando') {
+              await fetch(`/cns/trabajos/${encodeURIComponent(j.id)}/reabrir`, { method: 'POST' });
+            }
+            setTrabajoId(j.id);
+          }
+        }
+      } catch {
+        // si falla, se puede empezar de cero
+      }
+      setBuscando(false);
+    })();
+  }, []);
 
   // Avance del trabajo de edición, hasta que queda listo para editar
   useEffect(() => {
@@ -1345,7 +1700,7 @@ const EditorVideo: FC<{
     let vivo = true;
     const consultar = async () => {
       const e = estadoRef.current?.estado;
-      if (e === 'revisar' || e === 'error') return;
+      if (e === 'revisar' || e === 'error' || e === 'listo') return;
       try {
         const r = await fetch(`/cns/trabajos/${encodeURIComponent(trabajoId)}`);
         if (!vivo) return;
@@ -1448,7 +1803,9 @@ const EditorVideo: FC<{
             trabajo={estado}
             estilos={estilos}
             cuentas={cuentas}
-            clienteInicial={cliente || estado.opciones?.cliente || null}
+            marca={clienteDatos?.marca || null}
+            clienteNombre={clienteDatos?.nombre}
+            clienteInicial={cliente}
             cerrar={cerrar}
             onGenerar={async (datos) => {
               const r = await fetch(`/cns/trabajos/${encodeURIComponent(trabajoId)}/continuar`, {
@@ -1468,6 +1825,8 @@ const EditorVideo: FC<{
               return r.ok;
             }}
           />
+        ) : buscando ? (
+          <div className="opacity-70 text-[14px]">Buscando si este video ya tiene una edición…</div>
         ) : trabajoId && estado?.estado === 'error' ? (
           <div className="flex flex-col gap-[12px] items-start">
             <div className="text-red-400 text-[14px]">No se pudo preparar el video: {estado.error}</div>
@@ -1485,7 +1844,9 @@ const EditorVideo: FC<{
           <div className="grid grid-cols-1 md:grid-cols-[minmax(200px,280px)_1fr] gap-[20px] items-center">
             {medio && <video src={medio.path} controls className="w-full max-h-[50vh] rounded-[10px] bg-black" />}
             <div className="flex flex-col gap-[10px]">
-              <div className="text-[16px] font-[600]">Preparando el video para editar…</div>
+              <div className="text-[16px] font-[600]">
+                {estado?.edicion ? 'Generando el video…' : 'Preparando el video para editar…'}
+              </div>
               <div className="text-[13px] opacity-70">{estado?.etapa || 'en cola'}</div>
               <div className="h-[8px] w-full rounded-full bg-newTableBorder overflow-hidden">
                 <div
@@ -1505,9 +1866,12 @@ const EditorVideo: FC<{
             <div className="flex flex-col gap-[14px]">
               <div className="text-[15px] font-[600]">Así funciona</div>
               <ol className="text-[14px] opacity-80 list-decimal ps-[18px] flex flex-col gap-[4px]">
-                <li>Se transcribe lo que se dice (en español) y la IA corrige el texto.</li>
-                <li>Se abre el editor: ves el video con los subtítulos, los corregís, cortás tramos y elegís el estilo.</li>
-                <li>Generás el video final y, si querés, deja un borrador en cada red de la cuenta.</li>
+                <li>Se pasa a vertical, se emparejan el volumen y se sacan los silencios.</li>
+                <li>Se transcribe lo que se dice (en español), la IA corrige el texto y propone un gancho.</li>
+                <li>
+                  Se abre el editor con la marca de {clienteDatos?.nombre || 'CNS'}: lo que ves es exactamente lo que sale.
+                  Corregís, cortás y generás; si querés, deja un borrador en cada red.
+                </li>
               </ol>
               <label className="flex items-center gap-[10px] text-[14px] cursor-pointer">
                 <input type="checkbox" checked={cortar} onChange={(e) => setCortar(e.target.checked)} />
@@ -1582,15 +1946,15 @@ export const BibliotecaComponent: FC = () => {
   const [busqueda, setBusqueda] = useState('');
   const [busquedaActiva, setBusquedaActiva] = useState('');
   const [subiendo, setSubiendo] = useState(false);
-  const [alSubir, setAlSubir] = useState<AlSubir>({ modo: 'nada', cuenta: '' });
+  const [alSubir, setAlSubir] = useState<AlSubir>({ modo: 'automatico', cuenta: '' });
   const [cliente, setCliente] = useState('todos');
-  const [ids, setIds] = useState<string[]>([]);
   const [estados, setEstados] = useState<Record<string, EstadoTrabajo>>({});
+  const vistos = useRef<Record<string, string>>({});
   const archivo = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
-    setAlSubir(leer(CLAVE_AL_SUBIR, { modo: 'nada', cuenta: '' } as AlSubir));
-    setIds(leer(CLAVE_TRABAJOS, [] as string[]));
+    const guardado = leer(CLAVE_AL_SUBIR, { modo: 'automatico', cuenta: '' } as AlSubir);
+    setAlSubir(['nada', 'automatico', 'editar'].includes(guardado.modo) ? guardado : { modo: 'automatico', cuenta: '' });
     setCliente(leer(CLAVE_CLIENTE, 'todos'));
   }, []);
 
@@ -1624,68 +1988,65 @@ export const BibliotecaComponent: FC = () => {
   const cuentas = datosCuentas?.cuentas || [];
   const estilos = datosEstilos?.estilos || [];
 
-  const guardarIds = useCallback((lista: string[]) => {
-    setIds(lista);
-    guardar(CLAVE_TRABAJOS, lista);
-  }, []);
+  /** Cuenta donde dejar los borradores: la del cliente elegido si tiene redes; si no, la elegida abajo. */
+  const cuentaParaSubir = () =>
+    (esIdCliente(cliente) && cuentas.some((c) => c.id === cliente) ? cliente : alSubir.cuenta) || cuentas[0]?.id || '';
 
-  const empezar = useCallback(
-    async (tipo: Tipo, medio: Medio, opciones: any) => {
-      const r = await fetch('/cns/trabajos', {
-        method: 'POST',
-        body: JSON.stringify({
-          tipo,
-          video: medio.path,
-          nombre: nombreDe(medio),
-          opciones: { ...opciones, cliente: medio.customerId || (esIdCliente(cliente) ? cliente : null) },
-        }),
-      });
-      const j = await r.json().catch(() => ({}));
-      if (!r.ok || !j?.id) {
-        toaster.show(j?.message || 'No se pudo empezar', 'warning');
-        return;
-      }
-      guardarIds([...leer(CLAVE_TRABAJOS, [] as string[]), j.id]);
-      toaster.show(`${TITULOS[tipo]}: empezó. Podés seguir el avance arriba.`, 'success');
-    },
-    []
-  );
+  const empezar = async (tipo: Tipo, medio: Medio, opciones: any) => {
+    const r = await fetch('/cns/trabajos', {
+      method: 'POST',
+      body: JSON.stringify({
+        tipo,
+        video: medio.path,
+        nombre: nombreDe(medio),
+        opciones: { ...opciones, cliente: medio.customerId || (esIdCliente(cliente) ? cliente : null) },
+      }),
+    });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok || !j?.id) {
+      toaster.show(j?.message || 'No se pudo empezar', 'warning');
+      return;
+    }
+    vistos.current[j.id] = 'procesando';
+    toaster.show('Editando el video: queda listo solo. Podés seguir el avance arriba.', 'success');
+  };
 
-  // Avance de los trabajos (sigue aunque se cierre y se vuelva a abrir la página)
+  // Trabajos de video (se guardan en el servidor: siguen aunque cierres la página o se reinicie)
   useEffect(() => {
-    if (!ids.length) return;
     let vivo = true;
     const consultar = async () => {
-      const quedan: string[] = [];
-      const nuevos: Record<string, EstadoTrabajo> = {};
-      let hubo = false;
-      for (const id of leer(CLAVE_TRABAJOS, [] as string[])) {
-        try {
-          const r = await fetch(`/cns/trabajos/${encodeURIComponent(id)}`);
-          if (r.status === 404) {
-            continue; // se reinició el servidor o ya pasaron 6 horas
+      try {
+        const r = await fetch('/cns/trabajos');
+        if (!r.ok || !vivo) return;
+        const lista: EstadoTrabajo[] = await r.json();
+        const nuevos: Record<string, EstadoTrabajo> = {};
+        let hubo = false;
+        for (const t of lista) {
+          if (!t.id) continue;
+          const antes = vistos.current[t.id];
+          if (t.estado === 'listo') {
+            if (antes && antes !== 'listo') {
+              hubo = true;
+              toaster.show(
+                t.borradores
+                  ? `"${t.nombre}" listo: ${t.borradores} borradores en el calendario para revisar`
+                  : `"${t.nombre}" listo: ya está en la biblioteca`,
+                'success'
+              );
+            }
+          } else {
+            nuevos[t.id] = t;
           }
-          const s: EstadoTrabajo = await r.json();
-          if (s.estado === 'listo') {
-            hubo = true;
-            toaster.show(
-              s.tipo === 'automatico'
-                ? `"${s.nombre}" listo: ${s.borradores || 0} borradores en el calendario para revisar`
-                : `${TITULOS[s.tipo]} de "${s.nombre}": listo, ya está en la biblioteca`,
-              'success'
-            );
-            continue;
-          }
-          nuevos[id] = s;
-          quedan.push(id);
-        } catch {
-          quedan.push(id);
+          vistos.current[t.id] = t.estado;
         }
+        setEstados(nuevos);
+        if (hubo) {
+          mutate();
+          recargarClientes();
+        }
+      } catch {
+        // se reintenta
       }
-      if (!vivo) return;
-      setEstados(nuevos);
-      guardarIds(quedan);
-      if (hubo) mutate();
     };
     consultar();
     const timer = setInterval(consultar, 3000);
@@ -1693,7 +2054,7 @@ export const BibliotecaComponent: FC = () => {
       vivo = false;
       clearInterval(timer);
     };
-  }, [ids.length]);
+  }, []);
 
   const subir = useCallback(
     async (files: FileList | null) => {
@@ -1713,11 +2074,12 @@ export const BibliotecaComponent: FC = () => {
           await fetch(`/media/${medio.id}/editar`, { method: 'POST', body: JSON.stringify({ customerId: cliente }) });
           medio.customerId = cliente;
         }
-        if (esVideo(medio.path) && alSubir.modo === 'clips') {
-          await empezar('clips', medio, { maximo: 3, largo: 'corto', subtitulos: true, estilo: 'clasico', medioId: medio.id });
-        }
-        if (esVideo(medio.path) && alSubir.modo === 'automatico' && alSubir.cuenta) {
-          await empezar('automatico', medio, { cuenta: alSubir.cuenta, cortarSilencios: true, estilo: 'clasico', medioId: medio.id });
+        const cuentaBorradores = cuentaParaSubir();
+        if (esVideo(medio.path) && alSubir.modo === 'automatico' && cuentaBorradores) {
+          // el crudo queda editado con la marca del cliente y con un borrador por red en el calendario
+          await empezar('automatico', medio, { cuenta: cuentaBorradores, cortarSilencios: true, medioId: medio.id });
+        } else if (esVideo(medio.path) && alSubir.modo !== 'nada') {
+          await empezar('limpio', medio, { cortarSilencios: true, medioId: medio.id });
         }
       }
       setSubiendo(false);
@@ -1726,7 +2088,7 @@ export const BibliotecaComponent: FC = () => {
       mutate();
       recargarClientes();
     },
-    [alSubir, empezar, cliente]
+    [alSubir, cliente, cuentas]
   );
 
   const recargarTodo = () => {
@@ -1752,10 +2114,15 @@ export const BibliotecaComponent: FC = () => {
       ),
     });
 
-  const descartar = (id: string) => guardarIds(leer(CLAVE_TRABAJOS, [] as string[]).filter((x) => x !== id));
+  const descartar = async (id: string) => {
+    await fetch(`/cns/trabajos/${encodeURIComponent(id)}`, { method: 'DELETE' }).catch(() => null);
+    setEstados((e) => {
+      const { [id]: _quitado, ...resto } = e;
+      return resto;
+    });
+  };
   const registrarTrabajo = (id: string) => {
-    const lista = leer(CLAVE_TRABAJOS, [] as string[]);
-    if (!lista.includes(id)) guardarIds([...lista, id]);
+    vistos.current[id] = 'procesando';
   };
 
   const abrirVista = (m: Medio) =>
@@ -1798,6 +2165,7 @@ export const BibliotecaComponent: FC = () => {
       children: (close: () => void) => (
         <KitMarca
           cliente={c}
+          estilos={estilos}
           cerrar={close}
           onCambio={recargarTodo}
           onGuardar={async (marca) => {
@@ -1826,7 +2194,7 @@ export const BibliotecaComponent: FC = () => {
     });
 
   const medios = data?.results || [];
-  const enCurso = useMemo(() => ids.filter((id) => estados[id]).map((id) => [id, estados[id]] as const), [ids, estados]);
+  const enCurso = useMemo(() => Object.entries(estados), [estados]);
 
   return (
     <div className="flex flex-col gap-[20px] p-[24px] flex-1 bg-newBgColorInner overflow-auto">
@@ -1910,30 +2278,39 @@ export const BibliotecaComponent: FC = () => {
             guardar(CLAVE_AL_SUBIR, v);
           }}
         >
-          <option value="nada">No hacer nada</option>
-          <option value="automatico">Editarlo (silencios y subtítulos) y dejar borradores en las redes</option>
-          <option value="clips">Recortarlo en 3 clips para Reels con subtítulos</option>
+          <option value="automatico">Editarlo solo y dejarlo listo en el calendario</option>
+          <option value="editar">Editarlo solo (sin borradores)</option>
+          <option value="nada">Solo guardarlo</option>
         </select>
-        {alSubir.modo === 'automatico' && (
-          <>
-            <span>de</span>
-            <select
-              className={`${campo} !w-auto`}
-              value={alSubir.cuenta}
-              onChange={(e) => {
-                const v = { ...alSubir, cuenta: e.target.value };
-                setAlSubir(v);
-                guardar(CLAVE_AL_SUBIR, v);
-              }}
-            >
-              {cuentas.map((c) => (
-                <option key={c.id} value={c.id}>
-                  {c.nombre}
-                </option>
-              ))}
-            </select>
-          </>
-        )}
+        {alSubir.modo === 'automatico' &&
+          (esIdCliente(cliente) && cuentas.some((c) => c.id === cliente) ? (
+            <span className="opacity-80">
+              en las redes de <b>{clienteActual?.nombre}</b>
+            </span>
+          ) : (
+            <>
+              <span>en las redes de</span>
+              <select
+                className={`${campo} !w-auto`}
+                value={alSubir.cuenta}
+                onChange={(e) => {
+                  const v = { ...alSubir, cuenta: e.target.value };
+                  setAlSubir(v);
+                  guardar(CLAVE_AL_SUBIR, v);
+                }}
+              >
+                {cuentas.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.nombre}
+                  </option>
+                ))}
+              </select>
+            </>
+          ))}
+        <span className="text-[12px] opacity-60 basis-full">
+          Vertical, sin silencios, con subtítulos, gancho y cierre de la marca. Vos solo revisás: tocá «Editar» en el video
+          para cambiar lo que quieras.
+        </span>
       </div>
 
       {!!enCurso.length && (
@@ -1944,6 +2321,7 @@ export const BibliotecaComponent: FC = () => {
               <div className="flex items-center justify-between gap-[10px] text-[13px]">
                 <span className="truncate">
                   <b>{TITULOS[t.tipo]}</b> · {t.nombre} · <span className="opacity-70">{t.etapa}</span>
+                  {t.estado === 'revisar' && t.error && <span className="text-red-400"> · {t.error}</span>}
                 </span>
                 <span className="shrink-0 flex items-center gap-[8px]">
                   {t.estado === 'revisar' ? (
@@ -1958,6 +2336,11 @@ export const BibliotecaComponent: FC = () => {
                       }
                     >
                       Seguir editando
+                    </button>
+                  ) : null}
+                  {t.estado === 'revisar' ? (
+                    <button className={`${boton} !h-[28px]`} title="Sacar de la lista" onClick={() => descartar(id)}>
+                      ×
                     </button>
                   ) : t.estado === 'error' ? (
                     <>

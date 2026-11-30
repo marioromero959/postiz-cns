@@ -3,6 +3,7 @@ import { Composition } from 'remotion';
 import { ReelTexto, ReelTextoProps, calcularReelTexto } from './templates/ReelTexto';
 import { FotosConTexto, FotosConTextoProps, calcularFotosConTexto } from './templates/FotosConTexto';
 import { TAMANOS } from './templates/brand';
+import { Edicion, EdicionProps, calcularEdicion } from './templates/Edicion';
 
 // Ejemplos para ver las plantillas en Remotion Studio (npm run studio). Postiz manda sus propios datos.
 const reelEjemplo: ReelTextoProps = {
@@ -13,6 +14,19 @@ const reelEjemplo: ReelTextoProps = {
   web: 'codigonortesoluciones.com',
   tema: 'claro',
   acento: '#0e82ec',
+};
+
+const edicionEjemplo: EdicionProps = {
+  video: '',
+  duracionBase: 5,
+  cortes: [],
+  cues: [{ inicio: 0.2, fin: 2.5, texto: 'Así se ven los subtítulos' }],
+  subtitulos: true,
+  estilo: { texto: '#ffffff', borde: '#000000', caja: null, negrita: true },
+  posicion: 'abajo',
+  karaoke: true,
+  gancho: 'Mirá esto',
+  cierre: { activo: true, texto: 'Escribinos', web: 'codigonortesoluciones.com' },
 };
 
 const fotosEjemplo: FotosConTextoProps = {
@@ -42,6 +56,15 @@ export const RemotionRoot: React.FC = () => (
       defaultProps={fotosEjemplo}
       calculateMetadata={calcularFotosConTexto}
       durationInFrames={300}
+      fps={30}
+      {...TAMANOS.vertical}
+    />
+    <Composition
+      id="edicion"
+      component={Edicion}
+      defaultProps={edicionEjemplo}
+      calculateMetadata={calcularEdicion}
+      durationInFrames={150}
       fps={30}
       {...TAMANOS.vertical}
     />

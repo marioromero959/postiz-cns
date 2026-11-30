@@ -143,10 +143,32 @@ export class CnsContenidoController {
       logoPath?: string | null;
       web?: string;
       tono?: string;
+      // cómo se editan sus videos
+      video?: {
+        estilo?: string;
+        posicion?: string;
+        karaoke?: boolean;
+        gancho?: boolean;
+        cierre?: boolean;
+        cierreTexto?: string;
+        subtitulos?: boolean;
+      };
     }
   ) {
     await this.cliente(org, id);
     const data: any = {};
+    if (body.video && typeof body.video === 'object') {
+      const v = body.video;
+      data.video = JSON.stringify({
+        estilo: String(v.estilo || 'clasico').slice(0, 40),
+        posicion: ['abajo', 'centro', 'arriba'].includes(String(v.posicion)) ? v.posicion : 'abajo',
+        karaoke: v.karaoke !== false,
+        gancho: v.gancho !== false,
+        cierre: v.cierre !== false,
+        cierreTexto: String(v.cierreTexto || 'Escribinos').slice(0, 80),
+        subtitulos: v.subtitulos !== false,
+      });
+    }
     for (const k of ['colorFondo', 'colorTexto', 'colorAcento'] as const) {
       if (body[k] !== undefined) {
         if (!COLOR.test(String(body[k]))) throw new BadRequestException(`Color inválido: ${k}`);

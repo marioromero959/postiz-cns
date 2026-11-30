@@ -138,17 +138,31 @@ const servidor = http.createServer(async (req, res) => {
       return createReadStream(p).pipe(res);
     }
 
+    // Reproductor del editor de video (Postiz lo pide con la sesión del usuario y lo reenvía)
+    const reproductor = /^\/player\/(index\.html|player\.js|static\/(bebas\.woff2|manrope\.woff2|cnslogo\.png))$/.exec(ruta);
+    if (req.method === 'GET' && reproductor) {
+      const p = reproductor[2] ? join(aqui, '..', 'public', reproductor[2]) : join(aqui, '..', 'player-dist', reproductor[1]);
+      if (!existsSync(p)) return json(res, 404, { error: 'No existe' });
+      const tipo = { html: 'text/html; charset=utf-8', js: 'text/javascript', woff2: 'font/woff2', png: 'image/png' }[
+        p.split('.').pop()
+      ];
+      res.writeHead(200, { 'Content-Type': tipo, 'Content-Length': statSync(p).size, 'Cache-Control': 'public, max-age=300' });
+      return createReadStream(p).pipe(res);
+    }
+
     if (req.headers['x-render-token'] !== TOKEN) return json(res, 401, { error: 'No autorizado' });
 
     if (req.method === 'GET' && ruta === '/templates') return json(res, 200, { templates: MANIFIESTO });
 
     if (req.method === 'POST' && ruta === '/render') {
       const body = await leerCuerpo(req);
-      const plantilla = MANIFIESTO.find((m) => m.id === body.template);
+      // "edicion": la edición de un video grabado (la arma Postiz desde el editor); no aparece en el manifiesto
+      const plantilla =
+        body.template === 'edicion' ? { id: 'edicion' } : MANIFIESTO.find((m) => m.id === body.template);
       if (!plantilla) return json(res, 400, { error: `No existe la plantilla "${body.template}"` });
       let inputProps;
       try {
-        inputProps = armarProps(plantilla, body.formato, body.props || {});
+        inputProps = plantilla.id === 'edicion' ? body.props || {} : armarProps(plantilla, body.formato, body.props || {});
       } catch (e) {
         return json(res, 400, { error: e.message });
       }

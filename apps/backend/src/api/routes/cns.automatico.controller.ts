@@ -2,10 +2,13 @@ import {
   BadRequestException,
   Body,
   Controller,
+  Delete,
   Get,
   NotFoundException,
+  OnModuleInit,
   Param,
   Post,
+  Put,
   Req,
   Res,
 } from '@nestjs/common';
@@ -24,53 +27,75 @@ import { makeId } from '@gitroom/nestjs-libraries/services/make.is';
 import {
   correrTrabajo,
   estilosDisponibles,
-  Subtitulo,
-  urlInterna,
   videoToolsDisponible,
 } from '@gitroom/nestjs-libraries/videos/video-tools/video-tools.client';
+import {
+  remotionDisponible,
+  renderRemotion,
+  urlInternaMedio,
+} from '@gitroom/nestjs-libraries/videos/remotion/remotion.client';
 import {
   openAiChatModel,
   openAiSdkOptions,
 } from '@gitroom/nestjs-libraries/openai/openai.config';
 
 /**
- * CNS: trabajos de video de la Biblioteca, con avance real.
- *  - subtitulos: transcribe, corrige con IA y pone los subtítulos.
- *  - limpio:     además corta silencios y muletillas.
- *  - automatico: "Editar y publicar": limpio + un BORRADOR POR RED de la cuenta elegida, con texto de la IA.
- *  - clips:      la IA elige los mejores momentos y se cortan clips (subtítulos opcionales, sin efectos).
- * Con "revisar", se frena después de transcribir: se editan los subtítulos y el estilo, y recién ahí se quema.
- * Los borradores se revisan y aprueban desde el calendario: nada se publica solo.
+ * CNS: editor de video de la Biblioteca. Todo vertical y en español.
+ *  1) video-tools prepara el video (vertical, volumen parejo, sin silencios si se pide) y transcribe
+ *     con el tiempo de cada palabra; la IA corrige el texto y escribe un gancho.
+ *  2) Si se revisa, queda en el editor (estado "revisar"); si no, sigue solo.
+ *  3) Remotion renderiza la composición "edicion" (la MISMA que muestra el reproductor del editor):
+ *     cortes, subtítulos con el estilo y la tipografía de la marca, gancho y cierre.
+ *  4) Se guarda en la biblioteca y, si se pidió, deja un borrador por red en el calendario.
+ * Los trabajos se guardan en la base (CnsTrabajo): una edición se puede retomar días después.
+ * Los borradores se revisan y aprueban en el calendario: nada se publica solo.
  */
 type Tipo = 'subtitulos' | 'limpio' | 'automatico' | 'clips' | 'pieza';
+type Estado = 'procesando' | 'revisar' | 'listo' | 'error' | 'descartado';
+
+interface Palabra {
+  i: number;
+  f: number;
+  t: string;
+}
+interface Cue {
+  inicio: number;
+  fin: number;
+  texto: string;
+  palabras?: Palabra[];
+}
+
+interface Edicion {
+  subtitulos: boolean;
+  estilo: string;
+  posicion: 'abajo' | 'centro' | 'arriba';
+  karaoke: boolean;
+  gancho: string;
+  cierre: { activo: boolean; texto: string; web: string };
+}
 
 interface Opciones {
-  idioma?: string;
-  traducirA?: string;
   cortarSilencios?: boolean;
   estilo?: string;
   posicion?: string;
   revisar?: boolean;
   cuenta?: string;
   indicaciones?: string;
-  plataforma?: string;
   maximo?: number | string;
   instruccion?: string;
   cliente?: string | null;
-  // clips
   largo?: 'corto' | 'medio' | 'largo';
   subtitulos?: boolean;
-  vertical?: boolean;
-  // el medio de la biblioteca del que sale (para volver a abrir el editor)
   medioId?: string;
   // tipo 'pieza': el video crudo de una pieza "para grabar" de un plan
   pieza?: string;
 }
 
 interface Trabajo {
+  id: string;
   org: string;
   tipo: Tipo;
-  estado: 'procesando' | 'revisar' | 'listo' | 'error';
+  estado: Estado;
   etapa: string;
   progreso: number;
   error?: string;
@@ -78,18 +103,22 @@ interface Trabajo {
   video: string;
   opciones: Opciones;
   creado: number;
-  cues?: Subtitulo[];
-  baseJob?: string;
+  cues?: Cue[];
   cortes?: [number, number][];
+  baseJob?: string;
+  duracionBase?: number;
+  edicion?: Edicion;
   texto?: string;
+  detalle?: any;
   medios?: { id: string; path: string }[];
   borradores?: number;
-  detalle?: any;
+  grupos?: string[];
 }
 
 const trabajos = new Map<string, Trabajo>();
-const SEIS_HORAS = 6 * 3600 * 1000;
+const SIETE_DIAS = 7 * 24 * 3600 * 1000;
 const TIPOS: Tipo[] = ['subtitulos', 'limpio', 'automatico', 'clips', 'pieza'];
+const ZONA = '-03:00';
 
 // Cuánto texto admite cada red (aproximado, para que la IA no se pase)
 const LARGO: Record<string, number> = {
@@ -106,11 +135,46 @@ const LARGO: Record<string, number> = {
   youtube: 4500,
 };
 
+const num = (v: any) => (Number.isFinite(Number(v)) ? Number(v) : 0);
+
+const limpiarCues = (lista: any): Cue[] =>
+  (Array.isArray(lista) ? lista : [])
+    .slice(0, 3000)
+    .map((c: any) => ({
+      inicio: num(c?.inicio),
+      fin: num(c?.fin),
+      texto: String(c?.texto || '').slice(0, 300),
+      palabras: Array.isArray(c?.palabras)
+        ? c.palabras.slice(0, 60).map((w: any) => ({ i: num(w?.i), f: num(w?.f), t: String(w?.t || '').slice(0, 60) }))
+        : undefined,
+    }))
+    .filter((c: Cue) => c.texto.trim() && c.fin > c.inicio);
+
+const limpiarCortes = (lista: any): [number, number][] =>
+  (Array.isArray(lista) ? lista : [])
+    .slice(0, 500)
+    .map((c: any) => [num(c?.[0]), num(c?.[1])] as [number, number])
+    .filter(([a, b]) => b > a);
+
+const limpiarEdicion = (e: any, previa?: Edicion): Edicion => ({
+  subtitulos: e?.subtitulos ?? previa?.subtitulos ?? true,
+  estilo: String(e?.estilo || previa?.estilo || 'clasico').slice(0, 40),
+  posicion: ['abajo', 'centro', 'arriba'].includes(e?.posicion) ? e.posicion : previa?.posicion || 'abajo',
+  karaoke: e?.karaoke ?? previa?.karaoke ?? true,
+  gancho: String(e?.gancho ?? previa?.gancho ?? '').slice(0, 90),
+  cierre: {
+    activo: e?.cierre?.activo ?? previa?.cierre?.activo ?? true,
+    texto: String(e?.cierre?.texto ?? previa?.cierre?.texto ?? 'Escribinos').slice(0, 80),
+    web: String(e?.cierre?.web ?? previa?.cierre?.web ?? '').slice(0, 80),
+  },
+});
+
 @ApiTags('CNS')
 @Controller('/cns')
-export class CnsAutomaticoController {
+export class CnsAutomaticoController implements OnModuleInit {
   private storage = UploadFactory.createStorage();
   private openai = new OpenAI(openAiSdkOptions());
+  private estilosCache: { at: number; lista: any[] } = { at: 0, lista: [] };
 
   constructor(
     private _mediaService: MediaService,
@@ -119,12 +183,86 @@ export class CnsAutomaticoController {
     private _prisma: PrismaService
   ) {}
 
+  /** Lo que se estaba procesando cuando se reinició el servidor no sigue solo: se puede volver a generar. */
+  async onModuleInit() {
+    try {
+      const cortados = await this._prisma.cnsTrabajo.findMany({ where: { estado: 'procesando' } });
+      for (const c of cortados) {
+        const datos = JSON.parse(c.datos || '{}');
+        await this._prisma.cnsTrabajo.update({
+          where: { id: c.id },
+          data: datos.baseJob && c.tipo !== 'clips'
+            ? { estado: 'revisar', etapa: 'se reinició el servidor: revisá y generá de nuevo', error: null }
+            : { estado: 'error', error: 'Se reinició el servidor mientras se procesaba. Volvé a intentarlo.' },
+        });
+      }
+    } catch {
+      // la tabla se crea al arrancar (prisma db push); si todavía no está, no pasa nada
+    }
+  }
+
+  // ---------- Persistencia ----------
+
+  private async guardarT(t: Trabajo) {
+    const { id, org, tipo, estado, etapa, progreso, error, nombre, video, ...datos } = t;
+    const fila = {
+      orgId: org,
+      tipo,
+      estado,
+      etapa: (etapa || '').slice(0, 200),
+      progreso: Math.round(progreso || 0),
+      error: error ? error.slice(0, 500) : null,
+      nombre,
+      video,
+      datos: JSON.stringify(datos),
+    };
+    await this._prisma.cnsTrabajo.upsert({ where: { id }, create: { id, ...fila }, update: fila }).catch(() => null);
+  }
+
+  private desdeFila(f: any): Trabajo {
+    const datos = JSON.parse(f.datos || '{}');
+    return {
+      ...datos,
+      id: f.id,
+      org: f.orgId,
+      tipo: f.tipo,
+      estado: f.estado,
+      etapa: f.etapa,
+      progreso: f.progreso,
+      error: f.error || undefined,
+      nombre: f.nombre,
+      video: f.video,
+      opciones: datos.opciones || {},
+      creado: datos.creado || new Date(f.createdAt).getTime(),
+    };
+  }
+
+  private async buscar(org: Organization, id: string) {
+    let t = trabajos.get(id);
+    if (!t) {
+      const f = await this._prisma.cnsTrabajo.findFirst({ where: { id, orgId: org.id } });
+      if (f) {
+        t = this.desdeFila(f);
+        trabajos.set(id, t);
+      }
+    }
+    if (!t || t.org !== org.id) {
+      throw new NotFoundException();
+    }
+    return t;
+  }
+
+  private publico(t: Trabajo) {
+    const { org: _o, video: _v, ...resto } = t;
+    return resto;
+  }
+
+  // ---------- Datos para la pantalla ----------
+
   /** Cuentas (clientes) con sus redes, para elegir dónde dejar los borradores. */
   @Get('/cuentas')
   async cuentas(@GetOrgFromRequest() org: Organization) {
-    const lista = (await this._integrationService.getIntegrationsList(org.id)).filter(
-      (i) => !i.disabled
-    );
+    const lista = (await this._integrationService.getIntegrationsList(org.id)).filter((i) => !i.disabled);
     const grupos = new Map<string, { id: string; nombre: string; redes: any[] }>();
     for (const i of lista) {
       const id = i.customer?.id || 'sin-cliente';
@@ -149,12 +287,72 @@ export class CnsAutomaticoController {
     return estilosDisponibles();
   }
 
+  private async estiloPorId(id: string) {
+    if (Date.now() - this.estilosCache.at > 10 * 60 * 1000 || !this.estilosCache.lista.length) {
+      const r = await estilosDisponibles().catch(() => ({ estilos: [] as any[] }));
+      this.estilosCache = { at: Date.now(), lista: r.estilos || [] };
+    }
+    const e = this.estilosCache.lista.find((x) => x.id === id) || this.estilosCache.lista[0];
+    return e
+      ? { texto: e.texto, borde: e.borde, caja: e.caja, negrita: !!e.negrita }
+      : { texto: '#ffffff', borde: '#000000', caja: null, negrita: true };
+  }
+
+  /** Trabajos en curso, para revisar y con error (los terminados hace un momento, para avisar). */
+  @Get('/trabajos')
+  async lista(@GetOrgFromRequest() org: Organization) {
+    const filas = await this._prisma.cnsTrabajo.findMany({
+      where: {
+        orgId: org.id,
+        updatedAt: { gt: new Date(Date.now() - SIETE_DIAS) },
+        OR: [
+          { estado: { in: ['procesando', 'revisar', 'error'] } },
+          { estado: 'listo', updatedAt: { gt: new Date(Date.now() - 2 * 60 * 1000) } },
+        ],
+      },
+      orderBy: { updatedAt: 'desc' },
+      take: 30,
+    });
+    return filas.map((f) => {
+      const t = trabajos.get(f.id) || this.desdeFila(f);
+      const { cues: _c, texto: _x, ...liviano } = this.publico(t);
+      return liviano;
+    });
+  }
+
+  @Get('/trabajos/:id')
+  async estado(@GetOrgFromRequest() org: Organization, @Param('id') id: string) {
+    return this.publico(await this.buscar(org, id));
+  }
+
+  /** El último trabajo de edición de un medio (el video original o el editado), para retomarlo. */
+  @Get('/medios/:id/trabajo')
+  async trabajoDeMedio(@GetOrgFromRequest() org: Organization, @Param('id') id: string) {
+    if (!/^[\w-]{6,64}$/.test(id)) throw new NotFoundException();
+    const filas = await this._prisma.cnsTrabajo.findMany({
+      where: {
+        orgId: org.id,
+        tipo: { not: 'clips' },
+        estado: { not: 'descartado' },
+        datos: { contains: `"${id}"` },
+        updatedAt: { gt: new Date(Date.now() - SIETE_DIAS) },
+      },
+      orderBy: { updatedAt: 'desc' },
+      take: 1,
+    });
+    const f = filas[0];
+    if (!f || !JSON.parse(f.datos || '{}').baseJob) throw new NotFoundException();
+    return { id: f.id, estado: f.estado };
+  }
+
+  // ---------- Empezar, guardar, retomar ----------
+
   @Post('/trabajos')
-  empezar(
+  async empezar(
     @GetOrgFromRequest() org: Organization,
     @Body() body: { tipo: Tipo; video: string; nombre?: string; opciones?: Opciones }
   ) {
-    if (!videoToolsDisponible()) {
+    if (!videoToolsDisponible() || !remotionDisponible()) {
       throw new BadRequestException('El servicio de video no está configurado');
     }
     if (!body?.video || !TIPOS.includes(body?.tipo)) {
@@ -167,10 +365,10 @@ export class CnsAutomaticoController {
       throw new BadRequestException('Elegí la cuenta donde dejar los borradores');
     }
     for (const [k, v] of trabajos) {
-      if (Date.now() - v.creado > SEIS_HORAS) trabajos.delete(k);
+      if (Date.now() - v.creado > SIETE_DIAS) trabajos.delete(k);
     }
-    const id = makeId(16);
     const t: Trabajo = {
+      id: makeId(16),
       org: org.id,
       tipo: body.tipo,
       estado: 'procesando',
@@ -181,35 +379,104 @@ export class CnsAutomaticoController {
       opciones: body.opciones || {},
       creado: Date.now(),
     };
-    trabajos.set(id, t);
+    trabajos.set(t.id, t);
+    await this.guardarT(t);
     this.primeraEtapa(org, t).catch((e) => this.fallo(t, e));
-    return { id };
+    return { id: t.id };
   }
 
-  @Get('/trabajos/:id')
-  estado(@GetOrgFromRequest() org: Organization, @Param('id') id: string) {
-    const t = this.buscar(org, id);
-    const { org: _o, video: _v, ...resto } = t;
-    return resto;
-  }
-
-  /** El video preparado (ya cortado) de un trabajo en revisión, para verlo en el editor de subtítulos. */
-  @Get('/trabajos/:id/video')
-  async video(
+  /** Lo que se va editando se guarda solo (subtítulos, cortes, estilo, gancho, cierre). */
+  @Put('/trabajos/:id/borrador')
+  async borrador(
     @GetOrgFromRequest() org: Organization,
     @Param('id') id: string,
-    @Req() req: Request,
-    @Res() res: Response
+    @Body() body: { cues?: Cue[]; cortes?: [number, number][]; edicion?: Partial<Edicion> }
   ) {
-    const t = this.buscar(org, id);
+    const t = await this.buscar(org, id);
+    if (t.estado === 'procesando') {
+      throw new BadRequestException('Se está generando: esperá a que termine');
+    }
+    if (body?.cues) t.cues = limpiarCues(body.cues);
+    if (body?.cortes) t.cortes = limpiarCortes(body.cortes);
+    if (body?.edicion) t.edicion = limpiarEdicion(body.edicion, t.edicion);
+    await this.guardarT(t);
+    return { ok: true };
+  }
+
+  /** Volver a abrir en el editor un video ya generado (mientras el video preparado exista: 7 días). */
+  @Post('/trabajos/:id/reabrir')
+  async reabrir(@GetOrgFromRequest() org: Organization, @Param('id') id: string) {
+    const t = await this.buscar(org, id);
+    if (!t.baseJob || t.tipo === 'clips') {
+      throw new BadRequestException('Este video no se puede volver a editar');
+    }
+    if (t.estado !== 'procesando') {
+      t.estado = 'revisar';
+      t.etapa = 'en el editor';
+      t.error = undefined;
+      await this.guardarT(t);
+    }
+    return this.publico(t);
+  }
+
+  @Delete('/trabajos/:id')
+  async descartar(@GetOrgFromRequest() org: Organization, @Param('id') id: string) {
+    const t = await this.buscar(org, id);
+    if (t.estado !== 'procesando') {
+      t.estado = 'descartado';
+      await this.guardarT(t);
+    }
+    return { ok: true };
+  }
+
+  /** Generar el video con lo que se editó (y, si se pide, los borradores en las redes). */
+  @Post('/trabajos/:id/continuar')
+  async continuar(
+    @GetOrgFromRequest() org: Organization,
+    @Param('id') id: string,
+    @Body()
+    body: {
+      cues?: Cue[];
+      cortes?: [number, number][];
+      edicion?: Partial<Edicion>;
+      publicar?: { cuenta?: string; indicaciones?: string } | null;
+    }
+  ) {
+    const t = await this.buscar(org, id);
+    if (t.estado === 'procesando' || !t.baseJob) {
+      throw new BadRequestException('Este trabajo no está listo para generar');
+    }
+    if (body?.cues) t.cues = limpiarCues(body.cues);
+    if (body?.cortes) t.cortes = limpiarCortes(body.cortes);
+    t.edicion = limpiarEdicion(body?.edicion || {}, t.edicion);
+    if (body?.publicar?.cuenta) {
+      if (t.tipo !== 'pieza') t.tipo = 'automatico';
+      t.opciones.cuenta = String(body.publicar.cuenta);
+      t.opciones.indicaciones = String(body.publicar.indicaciones || '').slice(0, 1000);
+    } else if (t.tipo === 'automatico') {
+      t.tipo = 'limpio';
+    }
+    t.estado = 'procesando';
+    t.etapa = 'armando el video';
+    t.progreso = 0;
+    t.error = undefined;
+    await this.guardarT(t);
+    this.segundaEtapa(org, t).catch((e) => this.fallo(t, e));
+    return { ok: true };
+  }
+
+  // ---------- Archivos para el editor ----------
+
+  /** El video preparado de un trabajo (vertical y sin silencios), para el reproductor del editor. */
+  @Get('/trabajos/:id/video')
+  async video(@GetOrgFromRequest() org: Organization, @Param('id') id: string, @Req() req: Request, @Res() res: Response) {
+    const t = await this.buscar(org, id);
     if (!t.baseJob || !/^[0-9a-f-]{36}$/.test(t.baseJob)) {
       throw new NotFoundException();
     }
     const base = (process.env.VIDEO_TOOLS_URL || '').replace(/\/$/, '');
     const rango = typeof req.headers.range === 'string' ? req.headers.range : '';
-    const r = await fetch(`${base}/files/${t.baseJob}/base.mp4`, {
-      headers: rango ? { Range: rango } : {},
-    });
+    const r = await fetch(`${base}/files/${t.baseJob}/base.mp4`, { headers: rango ? { Range: rango } : {} });
     if (!r.ok || !r.body) {
       res.status(r.status === 416 ? 416 : 404).end();
       return;
@@ -226,10 +493,10 @@ export class CnsAutomaticoController {
     cuerpo.pipe(res);
   }
 
-  /** Volumen del audio del video preparado, para dibujar la onda en la línea de tiempo del editor. */
+  /** Volumen del audio del video preparado, para dibujar la onda en la línea de tiempo. */
   @Get('/trabajos/:id/ondas')
   async ondasDelVideo(@GetOrgFromRequest() org: Organization, @Param('id') id: string) {
-    const t = this.buscar(org, id);
+    const t = await this.buscar(org, id);
     if (!t.baseJob || !/^[0-9a-f-]{36}$/.test(t.baseJob)) {
       throw new NotFoundException();
     }
@@ -244,72 +511,39 @@ export class CnsAutomaticoController {
     return r.json();
   }
 
-  /** Después de revisar: quema los subtítulos editados con el estilo elegido (y sigue con los borradores). */
-  @Post('/trabajos/:id/continuar')
-  continuar(
-    @GetOrgFromRequest() org: Organization,
-    @Param('id') id: string,
-    @Body()
-    body: {
-      cues: Subtitulo[];
-      estilo?: string;
-      posicion?: string;
-      cortes?: [number, number][];
-      sinSubtitulos?: boolean;
-      // dejar además un borrador por red de esta cuenta (antes era "Editar y publicar")
-      publicar?: { cuenta?: string; indicaciones?: string } | null;
-    }
-  ) {
-    const t = this.buscar(org, id);
-    if (t.estado !== 'revisar' || !t.baseJob) {
-      throw new BadRequestException('Este trabajo no está esperando revisión');
-    }
-    const cues = Array.isArray(body?.cues) ? body.cues : [];
-    if (!body?.sinSubtitulos && !cues.length) {
-      throw new BadRequestException('No hay subtítulos');
-    }
-    if (body?.publicar?.cuenta) {
-      t.tipo = 'automatico';
-      t.opciones.cuenta = String(body.publicar.cuenta);
-      t.opciones.indicaciones = String(body.publicar.indicaciones || '').slice(0, 1000);
-    } else if (t.tipo === 'automatico') {
-      t.tipo = t.opciones.cortarSilencios === false ? 'subtitulos' : 'limpio';
-    }
-    // el texto para las redes sale de lo que se dice, aunque el video vaya sin subtítulos
-    t.texto = cues.map((c) => String(c?.texto || '')).join(' ').slice(0, 8000) || t.texto;
-    t.opciones.subtitulos = !body?.sinSubtitulos;
-    t.cues = (body?.sinSubtitulos ? [] : cues)
-      .slice(0, 2000)
-      .map((c) => ({
-        inicio: Number(c.inicio) || 0,
-        fin: Number(c.fin) || 0,
-        texto: String(c.texto || '').slice(0, 300),
-      }))
-      .filter((c) => c.texto.trim() && c.fin > c.inicio);
-    t.cortes = (Array.isArray(body.cortes) ? body.cortes : [])
-      .slice(0, 500)
-      .map((c) => [Number(c?.[0]) || 0, Number(c?.[1]) || 0] as [number, number])
-      .filter(([a, b]) => b > a);
-    t.opciones.estilo = body.estilo || t.opciones.estilo;
-    t.opciones.posicion = body.posicion || t.opciones.posicion;
-    t.estado = 'procesando';
-    t.etapa = body?.sinSubtitulos ? 'cortando el video' : 'poniendo los subtítulos en el video';
-    t.progreso = 0;
-    this.segundaEtapa(org, t).catch((e) => this.fallo(t, e));
-    return { ok: true };
+  /** Reproductor del editor (la misma composición de Remotion que el render final). */
+  @Get('/player/:archivo')
+  async reproductor(@Param('archivo') archivo: string, @Res() res: Response) {
+    return this.reenviarReproductor(archivo, res);
   }
 
-  private buscar(org: Organization, id: string) {
-    const t = trabajos.get(id);
-    if (!t || t.org !== org.id) {
+  @Get('/player/static/:archivo')
+  async reproductorEstatico(@Param('archivo') archivo: string, @Res() res: Response) {
+    return this.reenviarReproductor(`static/${archivo}`, res);
+  }
+
+  private async reenviarReproductor(archivo: string, res: Response) {
+    if (!/^(index\.html|player\.js|static\/(bebas\.woff2|manrope\.woff2|cnslogo\.png))$/.test(archivo)) {
       throw new NotFoundException();
     }
-    return t;
+    const base = (process.env.REMOTION_RENDER_URL || '').replace(/\/$/, '');
+    const r = await fetch(`${base}/player/${archivo}`);
+    if (!r.ok) {
+      res.status(404).end();
+      return;
+    }
+    res.setHeader('Content-Type', r.headers.get('content-type') || 'application/octet-stream');
+    res.setHeader('Cache-Control', 'private, max-age=300');
+    res.send(Buffer.from(await r.arrayBuffer()));
   }
 
+  // ---------- Proceso ----------
+
   private fallo(t: Trabajo, e: any) {
-    t.estado = 'error';
+    t.estado = t.baseJob && t.tipo !== 'clips' ? 'revisar' : 'error';
     t.error = String(e?.message || e).slice(0, 500);
+    t.etapa = t.estado === 'revisar' ? 'no se pudo generar: revisá y probá de nuevo' : 'error';
+    this.guardarT(t);
   }
 
   private avance(t: Trabajo, desde = 0, hasta = 100) {
@@ -319,87 +553,197 @@ export class CnsAutomaticoController {
     };
   }
 
+  /** Kit de marca del cliente: colores, logo, tipografía y cómo se editan sus videos. */
+  private async marcaDe(org: Organization, cliente?: string | null) {
+    if (!cliente) return null;
+    const c = await this._prisma.customer.findFirst({
+      where: { id: cliente, orgId: org.id },
+      include: { cnsMarca: true },
+    });
+    if (!c) return null;
+    let video: any = {};
+    try {
+      video = JSON.parse(c.cnsMarca?.video || '{}');
+    } catch {
+      video = {};
+    }
+    return { nombre: c.name, m: c.cnsMarca, video };
+  }
+
+  private edicionInicial(marca: Awaited<ReturnType<CnsAutomaticoController['marcaDe']>>, op: Opciones): Edicion {
+    const v = marca?.video || {};
+    return limpiarEdicion({
+      subtitulos: op.subtitulos ?? v.subtitulos ?? true,
+      estilo: op.estilo || v.estilo || 'clasico',
+      posicion: op.posicion || v.posicion || 'abajo',
+      karaoke: v.karaoke ?? true,
+      gancho: '',
+      cierre: { activo: v.cierre ?? true, texto: v.cierreTexto || 'Escribinos', web: marca?.m?.web || '' },
+    });
+  }
+
+  /** Props de la composición "edicion" para el render (con URLs de la red interna). */
+  private async propsRender(
+    org: Organization,
+    t: Trabajo,
+    video: string,
+    duracionBase: number,
+    cortes: [number, number][],
+    cues: Cue[],
+    edicion: Edicion
+  ) {
+    const marca = await this.marcaDe(org, t.opciones.cliente);
+    return {
+      video,
+      duracionBase,
+      cortes,
+      cues,
+      subtitulos: edicion.subtitulos,
+      estilo: await this.estiloPorId(edicion.estilo),
+      posicion: edicion.posicion,
+      karaoke: edicion.karaoke,
+      gancho: edicion.gancho,
+      cierre: edicion.cierre,
+      marca: marca
+        ? {
+            colorFondo: marca.m?.colorFondo,
+            colorTexto: marca.m?.colorTexto,
+            colorAcento: marca.m?.colorAcento,
+            logo: urlInternaMedio(marca.m?.logoPath),
+            fuente: urlInternaMedio(marca.m?.fuentePath),
+            nombre: marca.nombre,
+          }
+        : undefined,
+    };
+  }
+
+  /** Un gancho corto para los primeros segundos, sacado de lo que se dice (sin inventar). */
+  private async gancho(texto: string) {
+    try {
+      const r = await this.openai.chat.completions.create({
+        model: openAiChatModel(),
+        response_format: { type: 'json_object' },
+        temperature: 0.6,
+        messages: [
+          {
+            role: 'system',
+            content:
+              'Escribís ganchos para reels de pymes argentinas: una frase de 3 a 7 palabras que va escrita en pantalla ' +
+              'en los primeros segundos para que la gente no pase de largo. Español rioplatense, sin emojis, sin hashtags, ' +
+              'sin inventar datos ni promesas. Respondé solo {"gancho": "..."}.',
+          },
+          { role: 'user', content: `Lo que se dice en el video:\n"""${texto.slice(0, 4000)}"""` },
+        ],
+      });
+      return String(JSON.parse(r.choices[0]?.message?.content || '{}').gancho || '').slice(0, 60);
+    } catch {
+      return '';
+    }
+  }
+
   private async primeraEtapa(org: Organization, t: Trabajo) {
     const op = t.opciones;
+    const marca = await this.marcaDe(org, op.cliente);
     if (t.tipo === 'clips') {
-      const r = await correrTrabajo(
-        'clips',
-        t.video,
-        {
-          maximo: Math.min(5, Math.max(1, Number(op.maximo) || 3)),
-          largo: ['corto', 'medio', 'largo'].includes(String(op.largo)) ? op.largo : 'corto',
-          subtitulos: op.subtitulos !== false,
-          cortar_silencios: op.cortarSilencios !== false,
-          vertical: op.vertical !== false,
-          estilo: op.estilo || 'clasico',
-          posicion: op.posicion || 'abajo',
-          instruccion: op.instruccion || '',
-          fuente_url: await this.fuenteDelCliente(org, op.cliente),
-        },
-        this.avance(t, 0, 95)
-      );
-      t.detalle = r.detalle;
-      return this.terminar(org, t, r.videos, r.texto, 'clip');
+      return this.clips(org, t, marca);
     }
 
-    const cortar = t.tipo !== 'subtitulos' && op.cortarSilencios !== false; // limpio, automatico y pieza
-    const opciones = {
-      idioma: 'es', // siempre se habla en español
-      cortar_silencios: cortar,
-      traducir_a: op.traducirA || '',
-      estilo: op.estilo || 'clasico',
-      posicion: op.posicion || 'abajo',
-      fuente_url: await this.fuenteDelCliente(org, op.cliente),
-    };
+    // 1) preparar y transcribir
+    const cortar = t.tipo !== 'subtitulos' && op.cortarSilencios !== false;
+    const r = await correrTrabajo(
+      'transcribir',
+      t.video,
+      { idioma: 'es', cortar_silencios: cortar },
+      this.avance(t, 0, op.revisar ? 92 : 45)
+    );
+    t.cues = limpiarCues(r.cues);
+    t.baseJob = r.jobId;
+    t.texto = r.texto;
+    t.detalle = r.detalle;
+    t.duracionBase = num(r.detalle?.duracion_final);
+    t.cortes = [];
+    t.edicion = this.edicionInicial(marca, op);
+    if (marca?.video?.gancho !== false) {
+      t.etapa = 'escribiendo el gancho';
+      t.edicion.gancho = await this.gancho(t.cues.map((c) => c.texto).join(' ') || t.texto || '');
+    }
     if (op.revisar) {
-      const r = await correrTrabajo('transcribir', t.video, opciones, this.avance(t, 0, 100));
-      t.cues = r.cues || [];
-      t.baseJob = r.jobId;
-      t.texto = r.texto;
-      t.detalle = r.detalle;
       t.estado = 'revisar';
-      t.etapa = 'listo para revisar los subtítulos';
+      t.etapa = 'listo para editar';
       t.progreso = 100;
+      await this.guardarT(t);
       return;
     }
-    const r = await correrTrabajo(cortar ? 'limpio' : 'subtitulos', t.video, opciones, this.avance(t, 0, 92));
-    t.detalle = r.detalle;
-    return this.terminar(org, t, r.videos, r.texto, cortar ? 'editado' : 'subtitulado');
+    await this.guardarT(t);
+    // 2) sin revisión: sigue solo
+    return this.segundaEtapa(org, t, 45);
   }
 
-  private async segundaEtapa(org: Organization, t: Trabajo) {
-    const r = await correrTrabajo(
-      'quemar',
-      '',
-      {
-        base_job: t.baseJob,
-        cues: t.cues,
-        cortes: t.cortes || [],
-        estilo: t.opciones.estilo || 'clasico',
-        posicion: t.opciones.posicion || 'abajo',
-        fuente_url: await this.fuenteDelCliente(org, t.opciones.cliente),
-      },
-      this.avance(t, 0, 92)
+  private async segundaEtapa(org: Organization, t: Trabajo, desde = 0) {
+    if (!t.baseJob || !t.edicion) throw new Error('Falta el video preparado');
+    const base = (process.env.VIDEO_TOOLS_URL || '').replace(/\/$/, '');
+    t.etapa = 'armando el video';
+    const props = await this.propsRender(
+      org,
+      t,
+      `${base}/files/${t.baseJob}/base.mp4`,
+      t.duracionBase || 0,
+      t.cortes || [],
+      t.cues || [],
+      t.edicion
     );
-    // Los textos de las redes salen de los subtítulos ya corregidos por vos
+    const avance = this.avance(t, desde, 90);
+    const video = await renderRemotion('edicion', 'vertical', props, (p) => avance('armando el video', p), 60);
+    // Los textos de las redes salen de lo que se dice (ya corregido)
     const texto = (t.cues || []).map((c) => c.texto).join(' ') || t.texto || '';
-    return this.terminar(org, t, r.videos, texto, 'editado');
+    return this.terminar(org, t, [video], texto, 'editado');
   }
 
-  /** URL interna de la tipografía del kit de marca del cliente, si tiene. */
-  private async fuenteDelCliente(org: Organization, cliente?: string | null) {
-    if (!cliente) return '';
-    const marca = await this._prisma.cnsMarca.findFirst({
-      where: { customerId: cliente, customer: { orgId: org.id } },
-      select: { fuentePath: true },
-    });
-    return marca?.fuentePath ? urlInterna(marca.fuentePath) : '';
+  /** Clips: la IA elige los momentos, video-tools los corta y Remotion les pone subtítulos, gancho y cierre. */
+  private async clips(org: Organization, t: Trabajo, marca: Awaited<ReturnType<CnsAutomaticoController['marcaDe']>>) {
+    const op = t.opciones;
+    const r = await correrTrabajo(
+      'clips',
+      t.video,
+      {
+        maximo: Math.min(5, Math.max(1, Number(op.maximo) || 3)),
+        largo: ['corto', 'medio', 'largo'].includes(String(op.largo)) ? op.largo : 'corto',
+        cortar_silencios: op.cortarSilencios !== false,
+        subtitulos: false,
+        solo_cortar: true,
+        instruccion: op.instruccion || '',
+      },
+      this.avance(t, 0, 50)
+    );
+    t.detalle = r.detalle;
+    const base = (process.env.VIDEO_TOOLS_URL || '').replace(/\/$/, '');
+    const datos: { cues: Cue[]; duracion: number }[] = r.detalle?.clips || [];
+    const titulos: string[] = r.detalle?.titulos || [];
+    const edicion = this.edicionInicial(marca, op);
+    const videos: string[] = [];
+    for (const [k, c] of datos.entries()) {
+      t.etapa = `armando el clip ${k + 1} de ${datos.length}`;
+      const props = await this.propsRender(
+        org,
+        t,
+        `${base}/files/${r.jobId}/clip-${k + 1}.mp4`,
+        num(c.duracion),
+        [],
+        limpiarCues(c.cues),
+        { ...edicion, gancho: marca?.video?.gancho === false ? '' : String(titulos[k] || '').slice(0, 60) }
+      );
+      const avance = this.avance(t, 50 + Math.round((40 * k) / datos.length), 50 + Math.round((40 * (k + 1)) / datos.length));
+      videos.push(await renderRemotion('edicion', 'vertical', props, (p) => avance(t.etapa, p), 30));
+    }
+    if (!videos.length) throw new Error('No salió ningún clip');
+    return this.terminar(org, t, videos, r.texto, 'clip');
   }
 
-  /** Guarda los videos en la biblioteca y, si es "Editar y publicar", arma los borradores. */
+  /** Guarda en la biblioteca (reemplaza lo que había generado antes este trabajo) y arma los borradores. */
   private async terminar(org: Organization, t: Trabajo, videos: string[], texto: string, sufijo: string) {
     t.etapa = 'guardando en la biblioteca';
-    t.progreso = Math.max(t.progreso, 93);
+    t.progreso = Math.max(t.progreso, 92);
+    const anteriores = t.medios || [];
     t.medios = [];
     for (const [i, v] of videos.entries()) {
       const archivo = await this.storage.uploadSimple(v);
@@ -415,6 +759,15 @@ export class CnsAutomaticoController {
       }
       t.medios.push({ id: media.id, path: media.path });
     }
+    // la versión anterior de esta edición se reemplaza
+    for (const m of anteriores) {
+      await this._mediaService.deleteMedia(org.id, m.id).catch(() => null);
+    }
+    for (const g of t.grupos || []) {
+      await this._postsService.deletePost(org.id, g).catch(() => null);
+    }
+    t.grupos = [];
+    t.borradores = 0;
     if (t.tipo === 'automatico') {
       await this.borradores(org, t, texto);
     }
@@ -424,9 +777,10 @@ export class CnsAutomaticoController {
     t.estado = 'listo';
     t.etapa = 'listo';
     t.progreso = 100;
+    await this.guardarT(t);
   }
 
-/** El video editado reemplaza a los borradores de la pieza (mismo día, red y texto, ahora con video). */
+  /** El video editado reemplaza a los borradores de la pieza (mismo día, red y texto, ahora con video). */
   private async ponerEnPieza(org: Organization, t: Trabajo) {
     const pieza = await this._prisma.cnsPieza.findFirst({ where: { id: t.opciones.pieza, orgId: org.id } });
     if (!pieza) {
@@ -478,6 +832,7 @@ export class CnsAutomaticoController {
     t.borradores = grupos.length;
   }
 
+  /** Un borrador por red de la cuenta, para mañana a las 19 (se cambia en el calendario). */
   private async borradores(org: Organization, t: Trabajo, texto: string) {
     const media = t.medios![0];
     const redes = (await this._integrationService.getIntegrationsList(org.id)).filter(
@@ -485,7 +840,6 @@ export class CnsAutomaticoController {
         !i.disabled &&
         (t.opciones.cuenta === 'sin-cliente' ? !i.customer : i.customer?.id === t.opciones.cuenta)
     );
-    t.borradores = 0;
     if (!redes.length) {
       return;
     }
@@ -498,9 +852,10 @@ export class CnsAutomaticoController {
     );
     t.etapa = 'creando los borradores';
     t.progreso = 98;
-    const fecha = new Date(Date.now() + 24 * 3600 * 1000);
-    fecha.setMinutes(0, 0, 0);
+    const manana = new Date(Date.now() + 24 * 3600 * 1000).toISOString().slice(0, 10);
+    const fecha = new Date(`${manana}T19:00:00${ZONA}`);
     for (const red of redes) {
+      const grupo = makeId(10);
       await this._postsService.createPost(
         org.id,
         {
@@ -511,7 +866,7 @@ export class CnsAutomaticoController {
           posts: [
             {
               integration: red as any,
-              group: makeId(10),
+              group: grupo,
               settings: { __type: red.providerIdentifier } as any,
               value: [
                 {
@@ -526,7 +881,8 @@ export class CnsAutomaticoController {
         } as any,
         'WEB' as any
       );
-      t.borradores++;
+      t.grupos!.push(grupo);
+      t.borradores = (t.borradores || 0) + 1;
     }
   }
 

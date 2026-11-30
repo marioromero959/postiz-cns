@@ -385,7 +385,27 @@ model CnsMarca {
   fuentePath  String?
   web         String?
   tono        String?
+  // JSON: cómo se editan sus videos (estilo y posición de subtítulos, palabra por palabra, gancho, cierre)
+  video       String?
   updatedAt   DateTime @updatedAt
+}
+
+// CNS: trabajos de video del editor (se guardan para no perder nada si se reinicia el servidor)
+model CnsTrabajo {
+  id        String   @id
+  orgId     String
+  tipo      String
+  estado    String
+  etapa     String   @default("")
+  progreso  Int      @default(0)
+  error     String?
+  nombre    String
+  video     String
+  datos     String   @default("{}")
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([orgId, updatedAt])
 }
 
 // CNS: cerebro de contenido (método general si customerId es null, o ficha/material de un cliente)

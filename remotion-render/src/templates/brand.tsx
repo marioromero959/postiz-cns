@@ -22,9 +22,15 @@ export const TAMANOS: Record<Formato, { width: number; height: number }> = {
   horizontal: { width: 1920, height: 1080 },
 };
 
-export const fuentesCss = `
-@font-face{font-family:'Bebas Neue';src:url(${staticFile('bebas.woff2')}) format('woff2');}
-@font-face{font-family:'Manrope';src:url(${staticFile('manrope.woff2')}) format('woff2');font-weight:200 800;}
+/** Archivos de public/: en el render salen de staticFile; en el reproductor del editor, de la URL que define la página. */
+export const recurso = (nombre: string) => {
+  const base = typeof window !== 'undefined' ? (window as any).CNS_RECURSOS : undefined;
+  return base ? `${base}${nombre}` : staticFile(nombre);
+};
+
+export const fuentesCss = () => `
+@font-face{font-family:'Bebas Neue';src:url(${recurso('bebas.woff2')}) format('woff2');}
+@font-face{font-family:'Manrope';src:url(${recurso('manrope.woff2')}) format('woff2');font-weight:200 800;}
 `;
 
 const HEX = /^#[0-9a-fA-F]{6}$/;
@@ -59,7 +65,7 @@ export const Fuentes: React.FC<{ marca?: Marca }> = ({ marca }) => {
       .catch(() => null)
       .finally(() => continueRender(espera));
   }, []);
-  return url ? null : <style>{fuentesCss}</style>;
+  return url ? null : <style>{fuentesCss()}</style>;
 };
 
 export const colores = (tema: string | undefined, acento: string | undefined, marca?: Marca) => {
@@ -146,7 +152,7 @@ export const Cierre: React.FC<{ cierre: string; web: string; color: ReturnType<t
   return (
     <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', textAlign: 'center', gap: 50 }}>
       <Img
-        src={logo || staticFile('cnslogo.png')}
+        src={logo || recurso('cnslogo.png')}
         style={{
           width: vertical ? 300 : 240,
           maxHeight: vertical ? 300 : 240,

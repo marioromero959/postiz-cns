@@ -47,6 +47,7 @@ HILOS = os.environ.get("HILOS", "2")
 FUENTES = os.environ.get("FUENTES_DIR", "/usr/share/fonts/truetype/noto")
 MAX_MB = int(os.environ.get("MAX_INPUT_MB", "1500"))
 SEIS_HORAS = 6 * 3600
+RETENCION = int(os.environ.get("RETENCION_DIAS", "7")) * 86400  # carpetas con video preparado o clips
 PLATAFORMAS = {"youtube_shorts", "tiktok", "instagram_reels", "youtube_long"}
 IDIOMAS = {"es", "en", "pt", "fr", "it", "de", "auto"}
 MULETILLAS = {"eh", "ehh", "eeh", "em", "emm", "ehm", "mmm", "mm", "hmm", "ah", "am", "uh", "um"}
@@ -157,7 +158,9 @@ def preparar(fuente: str, carpeta: Path, t: dict, hasta: int = 20) -> Path:
     base = carpeta / "preparado.mp4"
     ffmpeg_con_progreso(
         ["-i", str(entrada),
-         "-vf", "scale='if(gte(iw,ih),min(1920,iw),-2)':'if(gte(iw,ih),-2,min(1920,ih))',fps=30,format=yuv420p",
+         # todo vertical: si viene horizontal se recorta al centro a 9:16; y el audio con volumen parejo
+         "-vf", "crop='if(gt(iw,ih),trunc(ih*9/16/2)*2,iw)':ih,scale=-2:'min(1920,ih)',fps=30,format=yuv420p",
+         "-af", "loudnorm=I=-14:TP=-1.5:LRA=11",
          "-c:v", "libx264", "-preset", "veryfast", "-crf", "21",
          "-c:a", "aac", "-b:a", "160k", "-ac", "2", "-movflags", "+faststart", str(base)],
         total, t, 5, hasta,
@@ -268,7 +271,8 @@ def cues_desde_palabras(utiles, tramos):
             actual = []
     if actual:
         bloques.append(actual)
-    return [{"inicio": round(b[0][0], 3), "fin": round(b[-1][1], 3), "texto": " ".join(p[2] for p in b)} for b in bloques]
+    return [{"inicio": round(b[0][0], 3), "fin": round(b[-1][1], 3), "texto": " ".join(p[2] for p in b),
+             "palabras": [{"i": round(p[0], 3), "f": round(p[1], 3), "t": p[2]} for p in b]} for b in bloques]
 
 
 def corregir_con_ia(cues: list, carpeta: Path, traducir: str, t: dict) -> list:
@@ -284,6 +288,11 @@ def corregir_con_ia(cues: list, carpeta: Path, traducir: str, t: dict) -> list:
         run(["nice", "-n", "5"] + cmd, timeout=1800)
         nuevos = leer_srt(salida)
         if nuevos:
+            for n in nuevos:
+                o = next((c for c in cues if abs(c["inicio"] - n["inicio"]) < 0.06), None)
+                textos = n["texto"].split()
+                if o and o.get("palabras") and len(o["palabras"]) == len(textos):
+                    n["palabras"] = [{**p, "t": w} for p, w in zip(o["palabras"], textos)]
             return nuevos
     except Exception as e:  # si la IA falla, quedan los subtítulos de Whisper
         log("corrección con IA falló, uso la transcripción:", e)
@@ -384,7 +393,11 @@ def aplicar_cortes_a_cues(cues: list, cortes: list) -> list:
     for c in cues:
         i, f = mover(c["inicio"]), mover(c["fin"])
         if f - i >= 0.15:
-            nuevos.append({**c, "inicio": round(i, 3), "fin": round(f, 3)})
+            nuevo = {**c, "inicio": round(i, 3), "fin": round(f, 3)}
+            if c.get("palabras"):
+                nuevo["palabras"] = [{**p, "i": round(mover(p["i"]), 3), "f": round(mover(p["f"]), 3)}
+                                     for p in c["palabras"] if mover(p["f"]) - mover(p["i"]) > 0.01]
+            nuevos.append(nuevo)
     return nuevos
 
 
@@ -497,6 +510,7 @@ def tool_transcribir(carpeta: Path, fuente: str, op: dict, t: dict) -> list:
     cortar = str(op.get("cortar_silencios", "false")).lower() in ("true", "1", "si", "sí")
     t["cues"] = preparar_y_transcribir(carpeta, fuente, op, t, cortar, 100)
     t["conservar"] = ["base.mp4"]
+    t["detalle"] = {**(t.get("detalle") or {}), "duracion_final": round(duracion(carpeta / "base.mp4"), 3)}
     return []
 
 
@@ -668,8 +682,9 @@ def tool_clips(carpeta: Path, fuente: str, op: dict, t: dict) -> list:
 
     ancho, alto = dimensiones(video)
     recorte = ["-vf", "crop='min(iw,ih*9/16)':ih"] if vertical and ancho > alto else []
-    fuente_marca = preparar_fuente(op, carpeta) if sub else None
-    archivos, n = [], len(momentos)
+    solo_cortar = str(op.get("solo_cortar", "false")).lower() in ("true", "1", "si", "sí")
+    fuente_marca = preparar_fuente(op, carpeta) if sub and not solo_cortar else None
+    archivos, n, cues_clips = [], len(momentos), []
     for k, (a, b, _) in enumerate(momentos):
         desde = 50 + int(50 * k / n)
         mitad = desde + int(25 / n)
@@ -682,10 +697,22 @@ def tool_clips(carpeta: Path, fuente: str, op: dict, t: dict) -> list:
             b - a, t, desde, mitad,
         )
         dur = duracion(base)
-        cues_k = [
-            {"inicio": round(max(0.0, c["inicio"] - a), 3), "fin": round(min(dur, c["fin"] - a), 3), "texto": c["texto"]}
-            for c in cues if c["fin"] > a + 0.1 and c["inicio"] < b - 0.1
-        ]
+        cues_k = []
+        for c in cues:
+            if c["fin"] > a + 0.1 and c["inicio"] < b - 0.1:
+                nuevo = {"inicio": round(max(0.0, c["inicio"] - a), 3), "fin": round(min(dur, c["fin"] - a), 3),
+                         "texto": c["texto"]}
+                if c.get("palabras"):
+                    dentro = [{"i": round(max(0.0, p["i"] - a), 3), "f": round(min(dur, p["f"] - a), 3), "t": p["t"]}
+                              for p in c["palabras"] if p["f"] > a + 0.05 and p["i"] < b - 0.05]
+                    if not dentro:
+                        continue
+                    if len(dentro) != len(c["palabras"]):
+                        # el clip corta este subtítulo: queda solo lo que se dice adentro
+                        nuevo.update(inicio=dentro[0]["i"], fin=dentro[-1]["f"], texto=" ".join(p["t"] for p in dentro))
+                    nuevo["palabras"] = dentro
+                if nuevo["fin"] - nuevo["inicio"] >= 0.3:
+                    cues_k.append(nuevo)
         cortes = []
         if cortar:
             dentro = [(max(0.0, x - a), min(dur, y - a), w) for x, y, w in palabras if y > a and x < b]
@@ -698,10 +725,16 @@ def tool_clips(carpeta: Path, fuente: str, op: dict, t: dict) -> list:
             if dur - previo > 0.05:
                 cortes.append((previo, dur))
         nombre = f"clip-{k + 1}.mp4"
-        quemar(base, cues_k if sub else [], estilo, posicion, carpeta, t, nombre, mitad, hasta, cortes,
-               fuente=fuente_marca)
+        if solo_cortar:
+            normales = normalizar_cortes(cortes, dur)
+            cues_clips.append({"cues": aplicar_cortes_a_cues(cues_k, normales) if normales else cues_k,
+                               "duracion": round(dur - sum(b2 - a2 for a2, b2 in normales), 3)})
+        quemar(base, [] if solo_cortar or not sub else cues_k, estilo, posicion, carpeta, t, nombre, mitad, hasta,
+               cortes, fuente=None if solo_cortar else fuente_marca)
         base.unlink(missing_ok=True)
         archivos.append(nombre)
+    if solo_cortar:
+        t["detalle"] = {**(t.get("detalle") or {}), "clips": cues_clips}
     t["etapa"] = "listo"
     return archivos
 
@@ -747,11 +780,12 @@ def limpiador():
         ahora = time.time()
         for jid, t in list(trabajos.items()):
             if ahora - t["creado"] > SEIS_HORAS:
-                shutil.rmtree(WORK / jid, ignore_errors=True)
-                trabajos.pop(jid, None)
-        # restos de reinicios anteriores
+                trabajos.pop(jid, None)  # el estado se olvida; los archivos siguen la regla de abajo
         for d in WORK.iterdir():
-            if d.is_dir() and d.name not in trabajos and ahora - d.stat().st_mtime > SEIS_HORAS:
+            if not d.is_dir() or d.name in trabajos:
+                continue
+            guarda = (d / "base.mp4").exists() or any(d.glob("clip-*.mp4"))
+            if ahora - d.stat().st_mtime > (RETENCION if guarda else SEIS_HORAS):
                 shutil.rmtree(d, ignore_errors=True)
 
 

@@ -21,7 +21,9 @@ export const urlInternaMedio = (url?: string | null) => {
 export async function renderRemotion(
   template: string,
   formato: 'vertical' | 'horizontal',
-  props: Record<string, any>
+  props: Record<string, any>,
+  onProgreso?: (progreso: number) => void,
+  maxMinutos = 16
 ): Promise<string> {
   const inicio = await fetch(`${BASE()}/render`, {
     method: 'POST',
@@ -33,13 +35,14 @@ export async function renderRemotion(
   if (!inicio.ok || !id) {
     throw new Error(error || `remotion-render ${inicio.status}`);
   }
-  for (let intento = 0; intento < 240; intento++) {
+  for (let intento = 0; intento < maxMinutos * 15; intento++) {
     await timer(4000);
     const estado = await (
       await fetch(`${BASE()}/render/${id}`, { headers: HEADERS(), signal: AbortSignal.timeout(15000) })
     ).json();
+    if (onProgreso && typeof estado?.progreso === 'number') onProgreso(estado.progreso);
     if (estado?.estado === 'listo') {
-      const video = await fetch(`${BASE()}/files/${id}.mp4`, { signal: AbortSignal.timeout(120000) });
+      const video = await fetch(`${BASE()}/files/${id}.mp4`, { signal: AbortSignal.timeout(600000) });
       if (!video.ok) throw new Error(`No se pudo descargar el video (${video.status})`);
       return `data:video/mp4;base64,${Buffer.from(await video.arrayBuffer()).toString('base64')}`;
     }
