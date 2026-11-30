@@ -1,1 +1,4 @@
-player-dist/
+node_modules
+build
+out
+player-dist
