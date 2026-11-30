@@ -9,7 +9,12 @@ import {
   Post,
   Put,
   Query,
+  UploadedFile,
+  UseInterceptors,
 } from '@nestjs/common';
+import { FileInterceptor } from '@nestjs/platform-express';
+import { mkdirSync, unlinkSync, writeFileSync } from 'fs';
+import { randomUUID } from 'crypto';
 import { ApiTags } from '@nestjs/swagger';
 import { Organization } from '@prisma/client';
 import { GetOrgFromRequest } from '@gitroom/nestjs-libraries/user/org.from.request';
@@ -79,6 +84,51 @@ export class CnsContenidoController {
   async marca(@GetOrgFromRequest() org: Organization, @Param('id') id: string) {
     await this.cliente(org, id);
     return (await this._prisma.cnsMarca.findUnique({ where: { customerId: id } })) || null;
+  }
+
+  /** Tipografía de la marca (TTF u OTF): la usan los videos de Remotion y los subtítulos. */
+  @Post('/clientes/:id/fuente')
+  @UseInterceptors(FileInterceptor('file', { limits: { fileSize: 4 * 1024 * 1024 } }))
+  async subirFuente(
+    @GetOrgFromRequest() org: Organization,
+    @Param('id') id: string,
+    @UploadedFile() file: Express.Multer.File
+  ) {
+    await this.cliente(org, id);
+    if (!file?.buffer?.length) throw new BadRequestException('Elegí un archivo de fuente');
+    const firma = file.buffer.subarray(0, 4).toString('latin1');
+    const ext = firma === 'OTTO' ? 'otf' : firma === '\x00\x01\x00\x00' || firma === 'true' ? 'ttf' : null;
+    if (!ext) throw new BadRequestException('La fuente tiene que ser .ttf u .otf');
+    const dir = (process.env.UPLOAD_DIRECTORY || '/uploads') + '/cns-fuentes';
+    mkdirSync(dir, { recursive: true });
+    const nombreArchivo = `${randomUUID()}.${ext}`;
+    writeFileSync(`${dir}/${nombreArchivo}`, file.buffer);
+    const anterior = await this._prisma.cnsMarca.findUnique({ where: { customerId: id } });
+    this.borrarArchivoFuente(anterior?.fuentePath);
+    const data = {
+      fuenteNombre: String(file.originalname || 'Tipografía').replace(/\.(ttf|otf)$/i, '').slice(0, 80),
+      fuentePath: `${(process.env.FRONTEND_URL || '').replace(/\/$/, '')}/uploads/cns-fuentes/${nombreArchivo}`,
+    };
+    return this._prisma.cnsMarca.upsert({ where: { customerId: id }, create: { customerId: id, ...data }, update: data });
+  }
+
+  @Delete('/clientes/:id/fuente')
+  async quitarFuente(@GetOrgFromRequest() org: Organization, @Param('id') id: string) {
+    await this.cliente(org, id);
+    const m = await this._prisma.cnsMarca.findUnique({ where: { customerId: id } });
+    if (!m) return { ok: true };
+    this.borrarArchivoFuente(m.fuentePath);
+    return this._prisma.cnsMarca.update({ where: { customerId: id }, data: { fuenteNombre: null, fuentePath: null } });
+  }
+
+  private borrarArchivoFuente(path?: string | null) {
+    const m = /\/uploads\/cns-fuentes\/([0-9a-f-]{36}\.(ttf|otf))$/.exec(path || '');
+    if (!m) return;
+    try {
+      unlinkSync(`${process.env.UPLOAD_DIRECTORY || '/uploads'}/cns-fuentes/${m[1]}`);
+    } catch {
+      // ya no estaba
+    }
   }
 
   @Put('/clientes/:id/marca')

@@ -265,6 +265,7 @@ export class CnsPlanesController {
       colorTexto: marca?.colorTexto,
       colorAcento: marca?.colorAcento,
       logo: urlInternaMedio(marca?.logoPath),
+      fuente: urlInternaMedio(marca?.fuentePath),
       nombre: cliente.name,
     };
 

@@ -342,17 +342,11 @@ export const DecisionModal: FC<{
   return (
     <div className="flex flex-col">
       <div className="max-w-[600px]">{description}</div>
-      <div className="flex gap-[12px] mt-[16px]">
-        <Button
-          onClick={() => {
-            resolution(true);
-            closeCurrent();
-          }}
-        >
-          {approveLabel}
-        </Button>
+      <div className="flex gap-[12px] mt-[16px] justify-end">
         {!onlyApprove && (
           <Button
+            secondary
+            className="rounded-[8px] border border-newTableBorder hover:border-[#0E82EC]"
             onClick={() => {
               resolution(false);
               closeCurrent();
@@ -361,6 +355,15 @@ export const DecisionModal: FC<{
             {cancelLabel}
           </Button>
         )}
+        <Button
+          className="rounded-[8px] !bg-[#0E82EC] hover:!bg-[#0A67BD]"
+          onClick={() => {
+            resolution(true);
+            closeCurrent();
+          }}
+        >
+          {approveLabel}
+        </Button>
       </div>
     </div>
   );
@@ -408,6 +411,9 @@ export const useDecisionModal = () => {
         modals.openModal({
           title,
           askClose: false,
+          // CNS: confirmación compacta, sin scroll
+          size: 'min(480px, 92vw)',
+          top: '18vh',
           onClose: () => res(false),
           children: (
             <DecisionModal

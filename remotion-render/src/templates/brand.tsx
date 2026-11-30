@@ -1,6 +1,8 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   AbsoluteFill,
+  continueRender,
+  delayRender,
   Img,
   interpolate,
   spring,
@@ -34,6 +36,30 @@ export type Marca = {
   colorAcento?: string;
   logo?: string;
   nombre?: string;
+  // tipografía del kit de marca (TTF/OTF): reemplaza a las de CNS en títulos y textos
+  fuente?: string;
+};
+
+/**
+ * Fuentes del video. Con tipografía de marca se carga esa (y el render espera a que esté lista);
+ * si no, las de CNS.
+ */
+export const Fuentes: React.FC<{ marca?: Marca }> = ({ marca }) => {
+  const url = marca?.fuente && /^https?:\/\//.test(marca.fuente) ? marca.fuente : null;
+  const [espera] = useState(() => (url ? delayRender('tipografía de la marca') : null));
+  useEffect(() => {
+    if (!url || espera === null) return;
+    Promise.all(
+      ['Bebas Neue', 'Manrope'].map((familia) =>
+        new FontFace(familia, `url(${url})`).load().then((f) => {
+          document.fonts.add(f);
+        }),
+      ),
+    )
+      .catch(() => null)
+      .finally(() => continueRender(espera));
+  }, []);
+  return url ? null : <style>{fuentesCss}</style>;
 };
 
 export const colores = (tema: string | undefined, acento: string | undefined, marca?: Marca) => {

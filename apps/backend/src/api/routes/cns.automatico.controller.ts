@@ -25,6 +25,7 @@ import {
   correrTrabajo,
   estilosDisponibles,
   Subtitulo,
+  urlInterna,
   videoToolsDisponible,
 } from '@gitroom/nestjs-libraries/videos/video-tools/video-tools.client';
 import {
@@ -37,7 +38,7 @@ import {
  *  - subtitulos: transcribe, corrige con IA y pone los subtítulos.
  *  - limpio:     además corta silencios y muletillas.
  *  - automatico: "Editar y publicar": limpio + un BORRADOR POR RED de la cuenta elegida, con texto de la IA.
- *  - clips:      AutoClip arma clips cortos con subtítulos.
+ *  - clips:      la IA elige los mejores momentos y se cortan clips (subtítulos opcionales, sin efectos).
  * Con "revisar", se frena después de transcribir: se editan los subtítulos y el estilo, y recién ahí se quema.
  * Los borradores se revisan y aprueban desde el calendario: nada se publica solo.
  */
@@ -56,6 +57,12 @@ interface Opciones {
   maximo?: number | string;
   instruccion?: string;
   cliente?: string | null;
+  // clips
+  largo?: 'corto' | 'medio' | 'largo';
+  subtitulos?: boolean;
+  vertical?: boolean;
+  // el medio de la biblioteca del que sale (para volver a abrir el editor)
+  medioId?: string;
   // tipo 'pieza': el video crudo de una pieza "para grabar" de un plan
   pieza?: string;
 }
@@ -242,16 +249,36 @@ export class CnsAutomaticoController {
   continuar(
     @GetOrgFromRequest() org: Organization,
     @Param('id') id: string,
-    @Body() body: { cues: Subtitulo[]; estilo?: string; posicion?: string; cortes?: [number, number][] }
+    @Body()
+    body: {
+      cues: Subtitulo[];
+      estilo?: string;
+      posicion?: string;
+      cortes?: [number, number][];
+      sinSubtitulos?: boolean;
+      // dejar además un borrador por red de esta cuenta (antes era "Editar y publicar")
+      publicar?: { cuenta?: string; indicaciones?: string } | null;
+    }
   ) {
     const t = this.buscar(org, id);
     if (t.estado !== 'revisar' || !t.baseJob) {
       throw new BadRequestException('Este trabajo no está esperando revisión');
     }
-    if (!Array.isArray(body?.cues) || !body.cues.length) {
+    const cues = Array.isArray(body?.cues) ? body.cues : [];
+    if (!body?.sinSubtitulos && !cues.length) {
       throw new BadRequestException('No hay subtítulos');
     }
-    t.cues = body.cues
+    if (body?.publicar?.cuenta) {
+      t.tipo = 'automatico';
+      t.opciones.cuenta = String(body.publicar.cuenta);
+      t.opciones.indicaciones = String(body.publicar.indicaciones || '').slice(0, 1000);
+    } else if (t.tipo === 'automatico') {
+      t.tipo = t.opciones.cortarSilencios === false ? 'subtitulos' : 'limpio';
+    }
+    // el texto para las redes sale de lo que se dice, aunque el video vaya sin subtítulos
+    t.texto = cues.map((c) => String(c?.texto || '')).join(' ').slice(0, 8000) || t.texto;
+    t.opciones.subtitulos = !body?.sinSubtitulos;
+    t.cues = (body?.sinSubtitulos ? [] : cues)
       .slice(0, 2000)
       .map((c) => ({
         inicio: Number(c.inicio) || 0,
@@ -266,7 +293,7 @@ export class CnsAutomaticoController {
     t.opciones.estilo = body.estilo || t.opciones.estilo;
     t.opciones.posicion = body.posicion || t.opciones.posicion;
     t.estado = 'procesando';
-    t.etapa = 'poniendo los subtítulos en el video';
+    t.etapa = body?.sinSubtitulos ? 'cortando el video' : 'poniendo los subtítulos en el video';
     t.progreso = 0;
     this.segundaEtapa(org, t).catch((e) => this.fallo(t, e));
     return { ok: true };
@@ -299,23 +326,30 @@ export class CnsAutomaticoController {
         'clips',
         t.video,
         {
-          plataforma: op.plataforma || 'instagram_reels',
-          maximo: Number(op.maximo) || 3,
-          idioma: op.idioma || 'es',
+          maximo: Math.min(5, Math.max(1, Number(op.maximo) || 3)),
+          largo: ['corto', 'medio', 'largo'].includes(String(op.largo)) ? op.largo : 'corto',
+          subtitulos: op.subtitulos !== false,
+          cortar_silencios: op.cortarSilencios !== false,
+          vertical: op.vertical !== false,
+          estilo: op.estilo || 'clasico',
+          posicion: op.posicion || 'abajo',
           instruccion: op.instruccion || '',
+          fuente_url: await this.fuenteDelCliente(org, op.cliente),
         },
         this.avance(t, 0, 95)
       );
+      t.detalle = r.detalle;
       return this.terminar(org, t, r.videos, r.texto, 'clip');
     }
 
     const cortar = t.tipo !== 'subtitulos' && op.cortarSilencios !== false; // limpio, automatico y pieza
     const opciones = {
-      idioma: op.idioma || 'es',
+      idioma: 'es', // siempre se habla en español
       cortar_silencios: cortar,
       traducir_a: op.traducirA || '',
       estilo: op.estilo || 'clasico',
       posicion: op.posicion || 'abajo',
+      fuente_url: await this.fuenteDelCliente(org, op.cliente),
     };
     if (op.revisar) {
       const r = await correrTrabajo('transcribir', t.video, opciones, this.avance(t, 0, 100));
@@ -343,13 +377,23 @@ export class CnsAutomaticoController {
         cortes: t.cortes || [],
         estilo: t.opciones.estilo || 'clasico',
         posicion: t.opciones.posicion || 'abajo',
+        fuente_url: await this.fuenteDelCliente(org, t.opciones.cliente),
       },
       this.avance(t, 0, 92)
     );
-    const cortar = t.tipo !== 'subtitulos' && t.opciones.cortarSilencios !== false;
     // Los textos de las redes salen de los subtítulos ya corregidos por vos
     const texto = (t.cues || []).map((c) => c.texto).join(' ') || t.texto || '';
-    return this.terminar(org, t, r.videos, texto, cortar ? 'editado' : 'subtitulado');
+    return this.terminar(org, t, r.videos, texto, 'editado');
+  }
+
+  /** URL interna de la tipografía del kit de marca del cliente, si tiene. */
+  private async fuenteDelCliente(org: Organization, cliente?: string | null) {
+    if (!cliente) return '';
+    const marca = await this._prisma.cnsMarca.findFirst({
+      where: { customerId: cliente, customer: { orgId: org.id } },
+      select: { fuentePath: true },
+    });
+    return marca?.fuentePath ? urlInterna(marca.fuentePath) : '';
   }
 
   /** Guarda los videos en la biblioteca y, si es "Editar y publicar", arma los borradores. */

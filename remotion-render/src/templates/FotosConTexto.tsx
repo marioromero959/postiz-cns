@@ -17,7 +17,7 @@ import {
   TITULO,
   colores,
   Marca,
-  fuentesCss,
+  Fuentes,
   lineas,
   tamanoTitulo,
   useEntrada,
@@ -130,7 +130,7 @@ export const FotosConTexto: React.FC<FotosConTextoProps> = (props) => {
   const inicioCierre = DUR_TITULO - SOLAPE + Math.max(1, fotos.length) * (DUR_FOTO - SOLAPE);
   return (
     <AbsoluteFill style={{ background: color.fondo }}>
-      <style>{fuentesCss}</style>
+      <Fuentes marca={props.marca} />
       <Sequence durationInFrames={DUR_TITULO}>
         <Escena dur={DUR_TITULO}>
           <Titulo texto={props.titulo || ''} color={color} nombre={props.marca?.nombre} />

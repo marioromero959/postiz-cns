@@ -1,13 +1,12 @@
 'use client';
 
-// CNS: Biblioteca de medios: ver, subir, editar y eliminar; subtítulos (con estilos y revisión), clips y
-// "Editar y publicar" (video sin silencios + subtítulos + un borrador por red). Todo con avance real.
+// CNS: Biblioteca de medios por cliente. Un solo "Editar" por video abre el editor completo: cortes, subtítulos
+// (estilo, tipografía de la marca o sin subtítulos), borradores en las redes, clips para reels y datos. Todo en español.
 import { CSSProperties, FC, PointerEvent as ReactPointerEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import useSWR from 'swr';
 import { useFetch } from '@gitroom/helpers/utils/custom.fetch';
 import { useToaster } from '@gitroom/react/toaster/toaster';
 import { useModals } from '@gitroom/frontend/components/layout/new-modal';
-import { deleteDialog } from '@gitroom/react/helpers/delete.dialog';
 import { useVariables } from '@gitroom/react/helpers/variable.context';
 
 interface Medio {
@@ -26,6 +25,8 @@ interface Marca {
   colorTexto: string;
   colorAcento: string;
   logoPath?: string | null;
+  fuenteNombre?: string | null;
+  fuentePath?: string | null;
   web?: string | null;
   tono?: string | null;
 }
@@ -104,9 +105,9 @@ const nombreDe = (m: Medio) => m.originalName || m.name;
 const fecha = (d?: string) =>
   d ? new Date(d).toLocaleDateString('es-AR', { day: '2-digit', month: '2-digit', year: 'numeric' }) : '';
 const TITULOS: Record<Tipo, string> = {
-  subtitulos: 'Subtítulos',
-  limpio: 'Video limpio',
-  automatico: 'Editar y publicar',
+  subtitulos: 'Edición',
+  limpio: 'Edición',
+  automatico: 'Edición y borradores',
   clips: 'Clips',
   pieza: 'Video de una pieza',
 };
@@ -193,82 +194,196 @@ const Vista: FC<{ medio: Medio }> = ({ medio }) => (
   </div>
 );
 
-const Editar: FC<{
-  medio: Medio;
-  clientes: Cliente[];
-  onGuardar: (n: string, a: string, cliente: string) => Promise<void>;
-  cerrar: () => void;
-}> = ({ medio, clientes, onGuardar, cerrar }) => {
-  const [nombre, setNombre] = useState(nombreDe(medio));
-  const [alt, setAlt] = useState(medio.alt || '');
-  const [cliente, setCliente] = useState(medio.customerId || '');
-  const [guardando, setGuardando] = useState(false);
-  return (
-    <div className="flex flex-col gap-[14px] min-w-[min(480px,80vw)]">
-      <label className="flex flex-col gap-[6px]">
-        <span className="text-[14px]">Nombre</span>
-        <input className={campo} value={nombre} onChange={(e) => setNombre(e.target.value)} />
-      </label>
-      <label className="flex flex-col gap-[6px]">
-        <span className="text-[14px]">Descripción (texto alternativo)</span>
-        <textarea className={campo} rows={3} value={alt} onChange={(e) => setAlt(e.target.value)} />
-      </label>
-      <label className="flex flex-col gap-[6px]">
-        <span className="text-[14px]">Cliente</span>
-        <select className={campo} value={cliente} onChange={(e) => setCliente(e.target.value)}>
-          <option value="">Sin cliente</option>
-          {clientes.map((c) => (
-            <option key={c.id} value={c.id}>
-              {c.nombre}
-            </option>
-          ))}
-        </select>
-      </label>
-      <div className="flex justify-end gap-[8px]">
-        <button className={boton} onClick={cerrar}>
-          Cancelar
-        </button>
-        <button
-          className={botonPrincipal}
-          disabled={guardando}
-          onClick={async () => {
-            setGuardando(true);
-            await onGuardar(nombre.trim(), alt.trim(), cliente);
-            setGuardando(false);
-            cerrar();
-          }}
-        >
-          Guardar
-        </button>
-      </div>
-    </div>
-  );
-};
-
-/** Kit de marca de un cliente: lo usan los videos de Remotion y la IA. */
+/** Kit de marca de un cliente: logo, tipografía, colores, web y tono. Lo usan los videos y la IA. */
 const KitMarca: FC<{
   cliente: Cliente;
   onGuardar: (m: Partial<Marca>) => Promise<void>;
+  onCambio: () => void;
   cerrar: () => void;
-}> = ({ cliente, onGuardar, cerrar }) => {
+}> = ({ cliente, onGuardar, onCambio, cerrar }) => {
   const fetch = useFetch();
+  const toaster = useToaster();
   const m = cliente.marca;
   const [colorFondo, setColorFondo] = useState(m?.colorFondo || '#0f172a');
   const [colorTexto, setColorTexto] = useState(m?.colorTexto || '#ffffff');
   const [colorAcento, setColorAcento] = useState(m?.colorAcento || '#0e82ec');
   const [logoPath, setLogoPath] = useState(m?.logoPath || '');
+  const [fuente, setFuente] = useState<{ nombre: string; path: string } | null>(
+    m?.fuentePath ? { nombre: m.fuenteNombre || 'Tipografía', path: m.fuentePath } : null
+  );
+  const [familiaPrevia, setFamiliaPrevia] = useState('');
   const [web, setWeb] = useState(m?.web || '');
   const [tono, setTono] = useState(m?.tono || '');
   const [guardando, setGuardando] = useState(false);
-  const { data } = useSWR<{ results: Medio[] }>(`kit-${cliente.id}`, async () =>
+  const [subiendo, setSubiendo] = useState<'' | 'logo' | 'fuente'>('');
+  const inputLogo = useRef<HTMLInputElement>(null);
+  const inputFuente = useRef<HTMLInputElement>(null);
+  const { data, mutate } = useSWR<{ results: Medio[] }>(`kit-${cliente.id}`, async () =>
     (await fetch(`/media?page=1&cliente=${cliente.id}`)).json()
   );
   const imagenes = (data?.results || []).filter((x) => !esVideo(x.path));
+
+  // Vista previa con la tipografía de la marca
+  useEffect(() => {
+    if (!fuente?.path) {
+      setFamiliaPrevia('');
+      return;
+    }
+    const familia = `kit-${cliente.id}-${Date.now()}`;
+    new FontFace(familia, `url(${fuente.path})`)
+      .load()
+      .then((f) => {
+        document.fonts.add(f);
+        setFamiliaPrevia(familia);
+      })
+      .catch(() => setFamiliaPrevia(''));
+  }, [fuente?.path]);
+
+  const subirLogo = async (archivo?: File) => {
+    if (!archivo) return;
+    setSubiendo('logo');
+    const form = new FormData();
+    form.append('file', archivo);
+    const r = await fetch('/media/upload-simple', { method: 'POST', body: form });
+    const medio = await r.json().catch(() => null);
+    if (r.ok && medio?.id) {
+      await fetch(`/media/${medio.id}/editar`, { method: 'POST', body: JSON.stringify({ customerId: cliente.id }) });
+      setLogoPath(medio.path);
+      mutate();
+      onCambio();
+    } else {
+      toaster.show('No se pudo subir el logo (tiene que ser PNG, JPG o WEBP)', 'warning');
+    }
+    setSubiendo('');
+    if (inputLogo.current) inputLogo.current.value = '';
+  };
+
+  const subirFuente = async (archivo?: File) => {
+    if (!archivo) return;
+    setSubiendo('fuente');
+    const form = new FormData();
+    form.append('file', archivo);
+    const r = await fetch(`/cns/clientes/${cliente.id}/fuente`, { method: 'POST', body: form });
+    const j = await r.json().catch(() => ({}));
+    if (r.ok && j?.fuentePath) {
+      setFuente({ nombre: j.fuenteNombre || archivo.name, path: j.fuentePath });
+      onCambio();
+    } else {
+      toaster.show(j?.message || 'No se pudo subir la tipografía (tiene que ser .ttf u .otf)', 'warning');
+    }
+    setSubiendo('');
+    if (inputFuente.current) inputFuente.current.value = '';
+  };
+
+  const quitarFuente = async () => {
+    const r = await fetch(`/cns/clientes/${cliente.id}/fuente`, { method: 'DELETE' });
+    if (r.ok) {
+      setFuente(null);
+      onCambio();
+    }
+  };
+
+  const letra = familiaPrevia ? `'${familiaPrevia}', sans-serif` : undefined;
   return (
-    <div className="flex flex-col gap-[14px] w-[min(640px,86vw)]">
+    <div className="flex flex-col gap-[16px] w-[min(680px,88vw)]">
       <div className="text-[13px] opacity-70">
-        Con esto se arman los videos automáticos de {cliente.nombre} y la IA escribe con su tono.
+        Con esto se arman los videos de {cliente.nombre}: el logo y la tipografía van en los videos automáticos y en los
+        subtítulos, y la IA escribe con su tono.
       </div>
+
+      {/* Vista previa */}
+      <div
+        className="rounded-[12px] flex flex-col items-center justify-center gap-[8px] p-[18px] min-h-[150px]"
+        style={{ background: colorFondo }}
+      >
+        {logoPath && <img src={logoPath} alt="" className="max-h-[56px] max-w-[160px] object-contain" />}
+        <span style={{ color: colorTexto, fontWeight: 800, fontSize: 24, fontFamily: letra }}>{cliente.nombre}</span>
+        <span style={{ color: colorTexto, opacity: 0.8, fontSize: 14, fontFamily: letra }}>
+          Así se ven los textos de tus videos
+        </span>
+        <span className="text-[12px] px-[10px] py-[2px] rounded-full text-white" style={{ background: colorAcento }}>
+          {web || 'tu web o usuario'}
+        </span>
+      </div>
+
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-[16px]">
+        {/* Logo */}
+        <div className="flex flex-col gap-[8px]">
+          <span className="text-[14px] font-[600]">Logo</span>
+          <input
+            ref={inputLogo}
+            type="file"
+            accept="image/png,image/jpeg,image/webp"
+            className="hidden"
+            onChange={(e) => subirLogo(e.target.files?.[0])}
+          />
+          <div className="flex gap-[8px] flex-wrap max-h-[150px] overflow-y-auto">
+            <button
+              type="button"
+              onClick={() => inputLogo.current?.click()}
+              disabled={subiendo === 'logo'}
+              className="w-[64px] h-[64px] rounded-[8px] border-2 border-dashed border-[#0E82EC] text-[#0E82EC] text-[11px] leading-tight"
+            >
+              {subiendo === 'logo' ? 'Subiendo…' : '+ Subir logo'}
+            </button>
+            {imagenes.map((i) => (
+              <button
+                key={i.id}
+                type="button"
+                title="Usar este como logo"
+                onClick={() => setLogoPath(i.path)}
+                className={`w-[64px] h-[64px] rounded-[8px] border-2 bg-white p-[4px] ${
+                  logoPath === i.path ? 'border-[#0E82EC]' : 'border-newTableBorder'
+                }`}
+              >
+                <img src={i.path} alt="" className="w-full h-full object-contain" />
+              </button>
+            ))}
+          </div>
+          <span className="text-[12px] opacity-60">Mejor un PNG con fondo transparente.</span>
+        </div>
+
+        {/* Tipografía */}
+        <div className="flex flex-col gap-[8px]">
+          <span className="text-[14px] font-[600]">Tipografía</span>
+          <input
+            ref={inputFuente}
+            type="file"
+            accept=".ttf,.otf,font/ttf,font/otf"
+            className="hidden"
+            onChange={(e) => subirFuente(e.target.files?.[0])}
+          />
+          {fuente ? (
+            <div className="flex items-center justify-between gap-[10px] p-[10px] rounded-[8px] border border-newTableBorder">
+              <span className="text-[18px] truncate" style={{ fontFamily: letra }}>
+                {fuente.nombre}
+              </span>
+              <span className="flex gap-[6px] shrink-0">
+                <button className={`${boton} !h-[28px]`} onClick={() => inputFuente.current?.click()}>
+                  Cambiar
+                </button>
+                <button className={`${boton} !h-[28px] !text-red-400`} onClick={quitarFuente}>
+                  Quitar
+                </button>
+              </span>
+            </div>
+          ) : (
+            <button
+              type="button"
+              className={`${boton} !h-[64px] border-dashed !border-[#0E82EC] !text-[#0E82EC]`}
+              disabled={subiendo === 'fuente'}
+              onClick={() => inputFuente.current?.click()}
+            >
+              {subiendo === 'fuente' ? 'Subiendo…' : '+ Subir tipografía (.ttf u .otf)'}
+            </button>
+          )}
+          <span className="text-[12px] opacity-60">
+            Se usa en los títulos y textos de los videos y en los subtítulos. Se guarda al subirla. Si no cargás ninguna, se
+            usan las de CNS.
+          </span>
+        </div>
+      </div>
+
       <div className="flex gap-[14px] flex-wrap">
         {[
           ['Fondo', colorFondo, setColorFondo],
@@ -283,37 +398,6 @@ const KitMarca: FC<{
             </div>
           </label>
         ))}
-        <div
-          className="flex-1 min-w-[160px] rounded-[10px] flex flex-col items-center justify-center gap-[6px] p-[10px]"
-          style={{ background: colorFondo }}
-        >
-          {logoPath && <img src={logoPath} alt="" className="max-h-[40px] max-w-[120px] object-contain" />}
-          <span style={{ color: colorTexto, fontWeight: 800 }}>{cliente.nombre}</span>
-          <span className="text-[12px] px-[10px] py-[2px] rounded-full text-white" style={{ background: colorAcento }}>
-            {web || 'tu web o usuario'}
-          </span>
-        </div>
-      </div>
-      <div className="flex flex-col gap-[6px]">
-        <span className="text-[14px]">Logo (elegilo de las imágenes de {cliente.nombre})</span>
-        {imagenes.length ? (
-          <div className="flex gap-[8px] flex-wrap max-h-[150px] overflow-y-auto">
-            {imagenes.map((i) => (
-              <button
-                key={i.id}
-                type="button"
-                onClick={() => setLogoPath(i.path)}
-                className={`w-[64px] h-[64px] rounded-[8px] border-2 bg-white p-[4px] ${
-                  logoPath === i.path ? 'border-[#0E82EC]' : 'border-newTableBorder'
-                }`}
-              >
-                <img src={i.path} alt="" className="w-full h-full object-contain" />
-              </button>
-            ))}
-          </div>
-        ) : (
-          <span className="text-[12px] opacity-70">Subí el logo a la biblioteca de este cliente y aparece acá.</span>
-        )}
       </div>
       <label className="flex flex-col gap-[6px]">
         <span className="text-[14px]">Web o usuario (aparece al final de los videos)</span>
@@ -368,175 +452,6 @@ const NuevoCliente: FC<{ onCrear: (n: string) => Promise<void>; cerrar: () => vo
           }}
         >
           Crear
-        </button>
-      </div>
-    </div>
-  );
-};
-
-/** Opciones de Subtítulos y de Editar y publicar. */
-const OpcionesSubtitulos: FC<{
-  tipo: 'subtitulos' | 'automatico';
-  cuentas: Cuenta[];
-  estilos: Estilo[];
-  onEmpezar: (op: any) => void;
-  cerrar: () => void;
-}> = ({ tipo, cuentas, estilos, onEmpezar, cerrar }) => {
-  const [cuenta, setCuenta] = useState(cuentas[0]?.id || '');
-  const [idioma, setIdioma] = useState('es');
-  const [traducirA, setTraducirA] = useState('');
-  const [cortar, setCortar] = useState(true);
-  const [estilo, setEstilo] = useState('clasico');
-  const [posicion, setPosicion] = useState('abajo');
-  const [revisar, setRevisar] = useState(tipo === 'subtitulos');
-  const [indicaciones, setIndicaciones] = useState('');
-  const elegida = cuentas.find((c) => c.id === cuenta);
-  return (
-    <div className="flex flex-col gap-[14px] w-[min(640px,86vw)]">
-      <div className="text-[13px] opacity-70">
-        {tipo === 'automatico'
-          ? 'Saca silencios y muletillas, pone los subtítulos y deja un borrador por cada red de la cuenta, con un texto escrito para esa red. Vos revisás y aprobás en el calendario: nada se publica solo.'
-          : 'Transcribe el audio, corrige el texto con IA y pone los subtítulos con el estilo que elijas.'}
-      </div>
-      {tipo === 'automatico' && (
-        <label className="flex flex-col gap-[6px]">
-          <span className="text-[14px]">Cuenta</span>
-          <select className={campo} value={cuenta} onChange={(e) => setCuenta(e.target.value)}>
-            {cuentas.map((c) => (
-              <option key={c.id} value={c.id}>
-                {c.nombre} ({c.redes.length} {c.redes.length === 1 ? 'red' : 'redes'})
-              </option>
-            ))}
-          </select>
-          {elegida && (
-            <span className="text-[12px] opacity-70">
-              {elegida.redes.map((r) => r.nombre + (r.reconectar ? ' (hay que reconectarla)' : '')).join(' · ')}
-            </span>
-          )}
-        </label>
-      )}
-      <div className="flex gap-[12px]">
-        <label className="flex flex-col gap-[6px] flex-1">
-          <span className="text-[14px]">Idioma en el que se habla</span>
-          <select className={campo} value={idioma} onChange={(e) => setIdioma(e.target.value)}>
-            <option value="es">Español</option>
-            <option value="en">Inglés</option>
-            <option value="pt">Portugués</option>
-            <option value="auto">Detectar solo</option>
-          </select>
-        </label>
-        {tipo === 'subtitulos' && (
-          <label className="flex flex-col gap-[6px] flex-1">
-            <span className="text-[14px]">Traducir a</span>
-            <select className={campo} value={traducirA} onChange={(e) => setTraducirA(e.target.value)}>
-              <option value="">No traducir</option>
-              <option value="en">Inglés</option>
-              <option value="pt">Portugués</option>
-              <option value="es">Español</option>
-            </select>
-          </label>
-        )}
-      </div>
-      {tipo === 'automatico' && (
-        <label className="flex items-center gap-[10px] text-[14px] cursor-pointer">
-          <input type="checkbox" checked={cortar} onChange={(e) => setCortar(e.target.checked)} />
-          Cortar silencios, pausas largas y muletillas (eh, em, mmm)
-        </label>
-      )}
-      <SelectorEstilo estilos={estilos} estilo={estilo} posicion={posicion} onEstilo={setEstilo} onPosicion={setPosicion} />
-      <label className="flex items-center gap-[10px] text-[14px] cursor-pointer">
-        <input type="checkbox" checked={revisar} onChange={(e) => setRevisar(e.target.checked)} />
-        Revisar y corregir los subtítulos antes de ponerlos en el video
-      </label>
-      {tipo === 'automatico' && (
-        <label className="flex flex-col gap-[6px]">
-          <span className="text-[14px]">Indicaciones para los textos de las redes (opcional)</span>
-          <textarea
-            className={campo}
-            rows={2}
-            placeholder="Ej: invitar a escribir por WhatsApp, mencionar la promo de diciembre"
-            value={indicaciones}
-            onChange={(e) => setIndicaciones(e.target.value)}
-          />
-        </label>
-      )}
-      <div className="flex justify-end gap-[8px]">
-        <button className={boton} onClick={cerrar}>
-          Cancelar
-        </button>
-        <button
-          className={botonPrincipal}
-          disabled={tipo === 'automatico' && !cuenta}
-          onClick={() => {
-            onEmpezar({ idioma, traducirA, cortarSilencios: cortar, estilo, posicion, revisar, cuenta, indicaciones });
-            cerrar();
-          }}
-        >
-          Empezar
-        </button>
-      </div>
-    </div>
-  );
-};
-
-const OpcionesClips: FC<{ onEmpezar: (op: any) => void; cerrar: () => void }> = ({ onEmpezar, cerrar }) => {
-  const [idioma, setIdioma] = useState('es');
-  const [plataforma, setPlataforma] = useState('instagram_reels');
-  const [maximo, setMaximo] = useState('3');
-  const [instruccion, setInstruccion] = useState('');
-  return (
-    <div className="flex flex-col gap-[14px] w-[min(520px,86vw)]">
-      <div className="text-[13px] opacity-70">
-        Busca los mejores momentos y arma clips verticales con subtítulos. Un video de 5 minutos tarda unos 10.
-      </div>
-      <div className="flex gap-[12px]">
-        <label className="flex flex-col gap-[6px] flex-1">
-          <span className="text-[14px]">Para</span>
-          <select className={campo} value={plataforma} onChange={(e) => setPlataforma(e.target.value)}>
-            <option value="instagram_reels">Instagram Reels</option>
-            <option value="tiktok">TikTok</option>
-            <option value="youtube_shorts">YouTube Shorts</option>
-          </select>
-        </label>
-        <label className="flex flex-col gap-[6px] w-[110px]">
-          <span className="text-[14px]">Cantidad</span>
-          <select className={campo} value={maximo} onChange={(e) => setMaximo(e.target.value)}>
-            {['1', '2', '3', '4', '5'].map((n) => (
-              <option key={n}>{n}</option>
-            ))}
-          </select>
-        </label>
-        <label className="flex flex-col gap-[6px] w-[140px]">
-          <span className="text-[14px]">Idioma</span>
-          <select className={campo} value={idioma} onChange={(e) => setIdioma(e.target.value)}>
-            <option value="es">Español</option>
-            <option value="en">Inglés</option>
-            <option value="pt">Portugués</option>
-          </select>
-        </label>
-      </div>
-      <label className="flex flex-col gap-[6px]">
-        <span className="text-[14px]">¿Qué momentos buscar? (opcional)</span>
-        <textarea
-          className={campo}
-          rows={2}
-          placeholder="Ej: los consejos prácticos, las frases más fuertes"
-          value={instruccion}
-          onChange={(e) => setInstruccion(e.target.value)}
-        />
-      </label>
-      <div className="flex justify-end gap-[8px]">
-        <button className={boton} onClick={cerrar}>
-          Cancelar
-        </button>
-        <button
-          className={botonPrincipal}
-          onClick={() => {
-            onEmpezar({ idioma, plataforma, maximo, instruccion });
-            cerrar();
-          }}
-        >
-          Empezar
         </button>
       </div>
     </div>
@@ -746,11 +661,27 @@ const EditorSubtitulos: FC<{
   trabajoId: string;
   trabajo: EstadoTrabajo;
   estilos: Estilo[];
-  onGenerar: (cues: Subtitulo[], estilo: string, posicion: string, cortes: Tramo[]) => Promise<void>;
+  cuentas: Cuenta[];
+  clienteInicial?: string | null;
+  onGenerar: (datos: {
+    cues: Subtitulo[];
+    estilo: string;
+    posicion: string;
+    cortes: Tramo[];
+    sinSubtitulos: boolean;
+    publicar: { cuenta: string; indicaciones: string } | null;
+  }) => Promise<boolean>;
   cerrar: () => void;
-}> = ({ trabajoId, trabajo, estilos, onGenerar, cerrar }) => {
+}> = ({ trabajoId, trabajo, estilos, cuentas, clienteInicial, onGenerar, cerrar }) => {
   const { backendUrl } = useVariables();
   const fetch = useFetch();
+  const [conSubtitulos, setConSubtitulos] = useState(trabajo.opciones?.subtitulos !== false);
+  const [publicar, setPublicar] = useState(trabajo.tipo === 'automatico');
+  const [cuenta, setCuenta] = useState(
+    trabajo.opciones?.cuenta ||
+      (cuentas.some((c) => c.id === clienteInicial) ? (clienteInicial as string) : cuentas[0]?.id || '')
+  );
+  const [indicaciones, setIndicaciones] = useState(trabajo.opciones?.indicaciones || '');
   const [ed, setEdCrudo] = useState<EstadoEditor>({ cues: trabajo.cues || [], cortes: [] });
   const [historial, setHistorial] = useState<EstadoEditor[]>([]);
   const [estilo, setEstilo] = useState(trabajo.opciones?.estilo || 'clasico');
@@ -975,7 +906,7 @@ const EditorSubtitulos: FC<{
                 onError={() => setErrorVideo(true)}
               />
             )}
-            {enPantalla >= 0 && cues[enPantalla] && (
+            {(conSubtitulos || editandoEnVideo) && enPantalla >= 0 && cues[enPantalla] && (
               <div className={`absolute inset-x-[6%] ${lugar} flex justify-center`}>
                 {editandoEnVideo && elegido === enPantalla ? (
                   <textarea
@@ -1171,22 +1102,472 @@ const EditorSubtitulos: FC<{
         />
       </div>
 
-      <SelectorEstilo estilos={estilos} estilo={estilo} posicion={posicion} onEstilo={setEstilo} onPosicion={setPosicion} />
+      <div className="flex flex-col gap-[10px] p-[14px] rounded-[10px] border border-newTableBorder">
+        <label className="flex items-center gap-[10px] text-[14px] font-[600] cursor-pointer w-fit">
+          <input type="checkbox" checked={conSubtitulos} onChange={(e) => setConSubtitulos(e.target.checked)} />
+          Poner subtítulos en el video
+        </label>
+        {conSubtitulos ? (
+          <SelectorEstilo estilos={estilos} estilo={estilo} posicion={posicion} onEstilo={setEstilo} onPosicion={setPosicion} />
+        ) : (
+          <div className="text-[13px] opacity-70">El video sale solo con tus cortes, sin texto encima.</div>
+        )}
+      </div>
+
+      <div className="flex flex-col gap-[10px] p-[14px] rounded-[10px] border border-newTableBorder">
+        <span className="text-[14px] font-[600]">Al terminar</span>
+        <label className="flex items-center gap-[10px] text-[14px] cursor-pointer w-fit">
+          <input type="radio" checked={!publicar} onChange={() => setPublicar(false)} />
+          Guardar el video en la biblioteca
+        </label>
+        <label className={`flex items-center gap-[10px] text-[14px] w-fit ${cuentas.length ? 'cursor-pointer' : 'opacity-50'}`}>
+          <input type="radio" disabled={!cuentas.length} checked={publicar} onChange={() => setPublicar(true)} />
+          Guardarlo y dejar un borrador en cada red de
+          <select
+            className={`${campo} !w-auto !py-[4px]`}
+            value={cuenta}
+            disabled={!cuentas.length}
+            onChange={(e) => {
+              setCuenta(e.target.value);
+              setPublicar(true);
+            }}
+          >
+            {cuentas.map((c) => (
+              <option key={c.id} value={c.id}>
+                {c.nombre} ({c.redes.length} {c.redes.length === 1 ? 'red' : 'redes'})
+              </option>
+            ))}
+          </select>
+        </label>
+        {!cuentas.length && <span className="text-[12px] opacity-60">Conectá redes para poder dejar borradores.</span>}
+        {publicar && (
+          <>
+            <textarea
+              className={campo}
+              rows={2}
+              placeholder="Indicaciones para los textos de las redes (opcional). Ej: invitar a escribir por WhatsApp"
+              value={indicaciones}
+              onChange={(e) => setIndicaciones(e.target.value)}
+            />
+            <span className="text-[12px] opacity-60">
+              La IA escribe un texto para cada red. Quedan como borradores en el calendario: nada se publica solo.
+            </span>
+          </>
+        )}
+      </div>
+
       <div className="flex justify-end gap-[8px]">
-        <button className={boton} onClick={cerrar}>
-          Después
+        <button className={boton} onClick={cerrar} title="Lo que hiciste se pierde; el video preparado queda 6 horas">
+          Cerrar
         </button>
         <button
           className={botonPrincipal}
-          disabled={enviando || !cues.some((c) => c.texto.trim())}
+          disabled={enviando || (conSubtitulos && !cues.some((c) => c.texto.trim())) || (publicar && !cuenta)}
           onClick={async () => {
             setEnviando(true);
-            await onGenerar(cues, estilo, posicion, cortes);
+            const ok = await onGenerar({
+              cues,
+              estilo,
+              posicion,
+              cortes,
+              sinSubtitulos: !conSubtitulos,
+              publicar: publicar && cuenta ? { cuenta, indicaciones } : null,
+            });
             setEnviando(false);
+            if (ok) cerrar();
+          }}
+        >
+          {enviando ? 'Enviando…' : publicar ? 'Generar video y borradores' : 'Generar video'}
+        </button>
+      </div>
+    </div>
+  );
+};
+
+/** Datos de un medio: nombre, descripción y cliente. */
+const DatosMedio: FC<{
+  medio: Medio;
+  clientes: Cliente[];
+  onGuardar: (n: string, a: string, cliente: string) => Promise<void>;
+}> = ({ medio, clientes, onGuardar }) => {
+  const [nombre, setNombre] = useState(nombreDe(medio));
+  const [alt, setAlt] = useState(medio.alt || '');
+  const [cliente, setCliente] = useState(medio.customerId || '');
+  const [guardando, setGuardando] = useState(false);
+  return (
+    <div className="flex flex-col gap-[14px] max-w-[560px]">
+      <label className="flex flex-col gap-[6px]">
+        <span className="text-[14px]">Nombre</span>
+        <input className={campo} value={nombre} onChange={(e) => setNombre(e.target.value)} />
+      </label>
+      <label className="flex flex-col gap-[6px]">
+        <span className="text-[14px]">Descripción (texto alternativo)</span>
+        <textarea className={campo} rows={3} value={alt} onChange={(e) => setAlt(e.target.value)} />
+      </label>
+      <label className="flex flex-col gap-[6px]">
+        <span className="text-[14px]">Cliente</span>
+        <select className={campo} value={cliente} onChange={(e) => setCliente(e.target.value)}>
+          <option value="">Sin cliente</option>
+          {clientes.map((c) => (
+            <option key={c.id} value={c.id}>
+              {c.nombre}
+            </option>
+          ))}
+        </select>
+      </label>
+      <div className="flex justify-end">
+        <button
+          className={botonPrincipal}
+          disabled={guardando}
+          onClick={async () => {
+            setGuardando(true);
+            await onGuardar(nombre.trim(), alt.trim(), cliente);
+            setGuardando(false);
+          }}
+        >
+          Guardar
+        </button>
+      </div>
+    </div>
+  );
+};
+
+/** Opciones de los clips para reels. */
+const OpcionesClips: FC<{ estilos: Estilo[]; onEmpezar: (op: any) => Promise<void> }> = ({ estilos, onEmpezar }) => {
+  const [maximo, setMaximo] = useState('3');
+  const [largo, setLargo] = useState('corto');
+  const [subtitulos, setSubtitulos] = useState(true);
+  const [estilo, setEstilo] = useState('clasico');
+  const [posicion, setPosicion] = useState('abajo');
+  const [cortar, setCortar] = useState(true);
+  const [vertical, setVertical] = useState(true);
+  const [instruccion, setInstruccion] = useState('');
+  const [enviando, setEnviando] = useState(false);
+  return (
+    <div className="flex flex-col gap-[16px]">
+      <div className="text-[13px] opacity-70">
+        La IA lee lo que se dice y elige los mejores momentos, distintos entre sí, para que cada clip se entienda solo. No
+        agrega efectos. Si el video no da para tantos clips, arma menos.
+      </div>
+      <div className="flex flex-wrap gap-[12px]">
+        <label className="flex flex-col gap-[6px] w-[120px]">
+          <span className="text-[14px]">Cantidad</span>
+          <select className={campo} value={maximo} onChange={(e) => setMaximo(e.target.value)}>
+            {['1', '2', '3', '4', '5'].map((n) => (
+              <option key={n}>{n}</option>
+            ))}
+          </select>
+        </label>
+        <label className="flex flex-col gap-[6px] w-[220px]">
+          <span className="text-[14px]">Duración de cada clip</span>
+          <select className={campo} value={largo} onChange={(e) => setLargo(e.target.value)}>
+            <option value="corto">Corto (15 a 30 s)</option>
+            <option value="medio">Medio (30 a 60 s)</option>
+            <option value="largo">Largo (60 a 90 s)</option>
+          </select>
+        </label>
+      </div>
+      <div className="flex flex-col gap-[8px]">
+        <label className="flex items-center gap-[10px] text-[14px] cursor-pointer">
+          <input type="checkbox" checked={cortar} onChange={(e) => setCortar(e.target.checked)} />
+          Sacar silencios y muletillas (eh, em, mmm) dentro de cada clip
+        </label>
+        <label className="flex items-center gap-[10px] text-[14px] cursor-pointer">
+          <input type="checkbox" checked={vertical} onChange={(e) => setVertical(e.target.checked)} />
+          Pasar a vertical (9:16) si el video es horizontal
+        </label>
+        <label className="flex items-center gap-[10px] text-[14px] cursor-pointer">
+          <input type="checkbox" checked={subtitulos} onChange={(e) => setSubtitulos(e.target.checked)} />
+          Poner subtítulos
+        </label>
+      </div>
+      {subtitulos && (
+        <SelectorEstilo estilos={estilos} estilo={estilo} posicion={posicion} onEstilo={setEstilo} onPosicion={setPosicion} />
+      )}
+      <label className="flex flex-col gap-[6px]">
+        <span className="text-[14px]">¿Qué momentos buscar? (opcional)</span>
+        <textarea
+          className={campo}
+          rows={2}
+          placeholder="Ej: los consejos prácticos, cuando habla de los precios, las frases más fuertes"
+          value={instruccion}
+          onChange={(e) => setInstruccion(e.target.value)}
+        />
+      </label>
+      <div className="flex justify-end">
+        <button
+          className={botonPrincipal}
+          disabled={enviando}
+          onClick={async () => {
+            setEnviando(true);
+            await onEmpezar({ maximo, largo, subtitulos, estilo, posicion, cortarSilencios: cortar, vertical, instruccion });
+            setEnviando(false);
+          }}
+        >
+          Sacar clips
+        </button>
+      </div>
+    </div>
+  );
+};
+
+type Pestana = 'editar' | 'clips' | 'datos';
+
+/**
+ * Editor de video: un solo lugar para editar (cortes, subtítulos, estilo y publicar), sacar clips y cambiar los datos.
+ * Siempre en español.
+ */
+const EditorVideo: FC<{
+  medio?: Medio;
+  nombre: string;
+  clientes: Cliente[];
+  cuentas: Cuenta[];
+  estilos: Estilo[];
+  trabajoInicial?: string | null;
+  onTrabajo: (id: string) => void;
+  onGuardado: () => void;
+  cerrar: () => void;
+}> = ({ medio, nombre, clientes, cuentas, estilos, trabajoInicial, onTrabajo, onGuardado, cerrar }) => {
+  const fetch = useFetch();
+  const toaster = useToaster();
+  const esVid = !medio || esVideo(medio.path);
+  const [pestana, setPestana] = useState<Pestana>(esVid ? 'editar' : 'datos');
+  const [trabajoId, setTrabajoId] = useState<string | null>(trabajoInicial || null);
+  const [estado, setEstado] = useState<EstadoTrabajo | null>(null);
+  const [cortar, setCortar] = useState(true);
+  const [empezando, setEmpezando] = useState(false);
+  const estadoRef = useRef<EstadoTrabajo | null>(null);
+  const cliente = medio?.customerId || null;
+
+  // Avance del trabajo de edición, hasta que queda listo para editar
+  useEffect(() => {
+    if (!trabajoId) return;
+    let vivo = true;
+    const consultar = async () => {
+      const e = estadoRef.current?.estado;
+      if (e === 'revisar' || e === 'error') return;
+      try {
+        const r = await fetch(`/cns/trabajos/${encodeURIComponent(trabajoId)}`);
+        if (!vivo) return;
+        if (r.status === 404) {
+          setTrabajoId(null);
+          setEstado(null);
+          return;
+        }
+        const s: EstadoTrabajo = await r.json();
+        estadoRef.current = s;
+        setEstado(s);
+      } catch {
+        // se reintenta
+      }
+    };
+    estadoRef.current = null;
+    consultar();
+    const timer = setInterval(consultar, 2000);
+    return () => {
+      vivo = false;
+      clearInterval(timer);
+    };
+  }, [trabajoId]);
+
+  const empezarEdicion = async () => {
+    if (!medio) return;
+    setEmpezando(true);
+    const r = await fetch('/cns/trabajos', {
+      method: 'POST',
+      body: JSON.stringify({
+        tipo: cortar ? 'limpio' : 'subtitulos',
+        video: medio.path,
+        nombre: nombreDe(medio),
+        opciones: { revisar: true, cortarSilencios: cortar, cliente, medioId: medio.id },
+      }),
+    });
+    const j = await r.json().catch(() => ({}));
+    setEmpezando(false);
+    if (!r.ok || !j?.id) {
+      toaster.show(j?.message || 'No se pudo empezar', 'warning');
+      return;
+    }
+    onTrabajo(j.id);
+    setTrabajoId(j.id);
+  };
+
+  const sacarClips = async (op: any) => {
+    if (!medio) return;
+    const r = await fetch('/cns/trabajos', {
+      method: 'POST',
+      body: JSON.stringify({
+        tipo: 'clips',
+        video: medio.path,
+        nombre: nombreDe(medio),
+        opciones: { ...op, maximo: Number(op.maximo), cliente, medioId: medio.id },
+      }),
+    });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok || !j?.id) {
+      toaster.show(j?.message || 'No se pudo empezar', 'warning');
+      return;
+    }
+    onTrabajo(j.id);
+    toaster.show('Armando los clips: van a aparecer en la biblioteca. Podés seguir el avance arriba.', 'success');
+    cerrar();
+  };
+
+  const pestanas: [Pestana, string][] = esVid
+    ? medio
+      ? [
+          ['editar', 'Editar video'],
+          ['clips', 'Clips para reels'],
+          ['datos', 'Datos'],
+        ]
+      : [['editar', 'Editar video']]
+    : [['datos', 'Datos']];
+
+  return (
+    <div className="flex flex-col gap-[18px] w-full">
+      {pestanas.length > 1 && (
+        <div className="flex gap-[6px] p-[4px] rounded-[10px] bg-newBgColor border border-newTableBorder w-fit">
+          {pestanas.map(([id, texto]) => (
+            <button
+              key={id}
+              onClick={() => setPestana(id)}
+              className={`h-[32px] px-[14px] rounded-[8px] text-[13px] font-[600] transition-colors ${
+                pestana === id ? 'bg-[#0E82EC] text-white' : 'hover:text-[#0E82EC]'
+              }`}
+            >
+              {texto}
+            </button>
+          ))}
+        </div>
+      )}
+
+      {pestana === 'editar' &&
+        (estado?.estado === 'revisar' && trabajoId ? (
+          <EditorSubtitulos
+            trabajoId={trabajoId}
+            trabajo={estado}
+            estilos={estilos}
+            cuentas={cuentas}
+            clienteInicial={cliente || estado.opciones?.cliente || null}
+            cerrar={cerrar}
+            onGenerar={async (datos) => {
+              const r = await fetch(`/cns/trabajos/${encodeURIComponent(trabajoId)}/continuar`, {
+                method: 'POST',
+                body: JSON.stringify(datos),
+              });
+              const j = await r.json().catch(() => ({}));
+              toaster.show(
+                r.ok
+                  ? datos.publicar
+                    ? 'Generando el video y los borradores. Podés seguir el avance arriba.'
+                    : 'Generando el video. Va a aparecer en la biblioteca.'
+                  : j?.message || 'No se pudo seguir',
+                r.ok ? 'success' : 'warning'
+              );
+              if (r.ok) onTrabajo(trabajoId);
+              return r.ok;
+            }}
+          />
+        ) : trabajoId && estado?.estado === 'error' ? (
+          <div className="flex flex-col gap-[12px] items-start">
+            <div className="text-red-400 text-[14px]">No se pudo preparar el video: {estado.error}</div>
+            <button
+              className={boton}
+              onClick={() => {
+                setTrabajoId(null);
+                setEstado(null);
+              }}
+            >
+              Volver a intentar
+            </button>
+          </div>
+        ) : trabajoId ? (
+          <div className="grid grid-cols-1 md:grid-cols-[minmax(200px,280px)_1fr] gap-[20px] items-center">
+            {medio && <video src={medio.path} controls className="w-full max-h-[50vh] rounded-[10px] bg-black" />}
+            <div className="flex flex-col gap-[10px]">
+              <div className="text-[16px] font-[600]">Preparando el video para editar…</div>
+              <div className="text-[13px] opacity-70">{estado?.etapa || 'en cola'}</div>
+              <div className="h-[8px] w-full rounded-full bg-newTableBorder overflow-hidden">
+                <div
+                  className="h-full rounded-full bg-[#0E82EC] transition-all duration-700"
+                  style={{ width: `${Math.max(3, estado?.progreso || 0)}%` }}
+                />
+              </div>
+              <div className="text-[12px] opacity-60">
+                Podés cerrar esta ventana: sigue en segundo plano. Cuando termine lo abrís desde «En proceso» o tocando
+                «Editar» en el video.
+              </div>
+            </div>
+          </div>
+        ) : medio ? (
+          <div className="grid grid-cols-1 md:grid-cols-[minmax(200px,280px)_1fr] gap-[24px]">
+            <video src={medio.path} controls className="w-full max-h-[56vh] rounded-[10px] bg-black" />
+            <div className="flex flex-col gap-[14px]">
+              <div className="text-[15px] font-[600]">Así funciona</div>
+              <ol className="text-[14px] opacity-80 list-decimal ps-[18px] flex flex-col gap-[4px]">
+                <li>Se transcribe lo que se dice (en español) y la IA corrige el texto.</li>
+                <li>Se abre el editor: ves el video con los subtítulos, los corregís, cortás tramos y elegís el estilo.</li>
+                <li>Generás el video final y, si querés, deja un borrador en cada red de la cuenta.</li>
+              </ol>
+              <label className="flex items-center gap-[10px] text-[14px] cursor-pointer">
+                <input type="checkbox" checked={cortar} onChange={(e) => setCortar(e.target.checked)} />
+                Sacar silencios, pausas largas y muletillas automáticamente (después lo podés ajustar)
+              </label>
+              <div className="text-[12px] opacity-60">Un video de 1 minuto tarda alrededor de 1 minuto en prepararse.</div>
+              <div>
+                <button className={botonPrincipal} disabled={empezando} onClick={empezarEdicion}>
+                  {empezando ? 'Empezando…' : 'Empezar a editar'}
+                </button>
+              </div>
+            </div>
+          </div>
+        ) : null)}
+
+      {pestana === 'clips' && medio && <OpcionesClips estilos={estilos} onEmpezar={sacarClips} />}
+
+      {pestana === 'datos' && medio && (
+        <DatosMedio
+          medio={medio}
+          clientes={clientes}
+          onGuardar={async (originalName, alt, customerId) => {
+            const r = await fetch(`/media/${medio.id}/editar`, {
+              method: 'POST',
+              body: JSON.stringify({ originalName, alt, customerId: customerId || null }),
+            });
+            toaster.show(r.ok ? 'Guardado' : 'No se pudo guardar', r.ok ? 'success' : 'warning');
+            if (r.ok) {
+              onGuardado();
+              cerrar();
+            }
+          }}
+        />
+      )}
+    </div>
+  );
+};
+
+/** Confirmación para borrar, con la marca de CNS. */
+const ConfirmarBorrar: FC<{ nombre: string; onSi: () => Promise<void>; cerrar: () => void }> = ({ nombre, onSi, cerrar }) => {
+  const [borrando, setBorrando] = useState(false);
+  return (
+    <div className="flex flex-col gap-[18px]">
+      <div className="text-[14px]">
+        Vas a borrar <b className="break-all">{nombre}</b>. No se puede deshacer.
+      </div>
+      <div className="flex justify-end gap-[8px]">
+        <button className={boton} onClick={cerrar}>
+          Cancelar
+        </button>
+        <button
+          className={`${botonPrincipal} !bg-red-500 hover:!bg-red-600`}
+          disabled={borrando}
+          onClick={async () => {
+            setBorrando(true);
+            await onSi();
             cerrar();
           }}
         >
-          {trabajo.tipo === 'automatico' ? 'Generar video y borradores' : 'Generar video'}
+          {borrando ? 'Borrando…' : 'Sí, borrar'}
         </button>
       </div>
     </div>
@@ -1333,105 +1714,92 @@ export const BibliotecaComponent: FC = () => {
           medio.customerId = cliente;
         }
         if (esVideo(medio.path) && alSubir.modo === 'clips') {
-          await empezar('clips', medio, { idioma: 'es', plataforma: 'instagram_reels', maximo: 3 });
+          await empezar('clips', medio, { maximo: 3, largo: 'corto', subtitulos: true, estilo: 'clasico', medioId: medio.id });
         }
         if (esVideo(medio.path) && alSubir.modo === 'automatico' && alSubir.cuenta) {
-          await empezar('automatico', medio, { cuenta: alSubir.cuenta, idioma: 'es', cortarSilencios: true, estilo: 'clasico' });
+          await empezar('automatico', medio, { cuenta: alSubir.cuenta, cortarSilencios: true, estilo: 'clasico', medioId: medio.id });
         }
       }
       setSubiendo(false);
       if (archivo.current) archivo.current.value = '';
       setPage(1);
       mutate();
+      recargarClientes();
     },
     [alSubir, empezar, cliente]
   );
 
-  const eliminar = useCallback(async (m: Medio) => {
-    if (!(await deleteDialog(`¿Eliminar "${nombreDe(m)}"? No se puede deshacer.`, 'Sí, eliminar', 'Eliminar', 'Cancelar'))) return;
-    const r = await fetch(`/media/${m.id}`, { method: 'DELETE' });
-    toaster.show(r.ok ? 'Eliminado' : 'No se pudo eliminar', r.ok ? 'success' : 'warning');
+  const recargarTodo = () => {
     mutate();
-  }, []);
+    recargarClientes();
+  };
 
-  const descartar = (id: string) => guardarIds(leer(CLAVE_TRABAJOS, [] as string[]).filter((x) => x !== id));
-
-  const abrirVista = (m: Medio) =>
-    modals.openModal({ title: nombreDe(m), closeOnClickOutside: true, children: <Vista medio={m} /> });
-
-  const abrirEditar = (m: Medio) =>
+  const eliminar = (m: Medio) =>
     modals.openModal({
-      title: 'Editar',
+      title: 'Borrar',
+      size: 'min(440px, 92vw)',
+      top: '18vh',
       children: (close: () => void) => (
-        <Editar
-          medio={m}
-          clientes={clientes}
+        <ConfirmarBorrar
+          nombre={nombreDe(m)}
           cerrar={close}
-          onGuardar={async (originalName, alt, customerId) => {
-            const r = await fetch(`/media/${m.id}/editar`, {
-              method: 'POST',
-              body: JSON.stringify({ originalName, alt, customerId: customerId || null }),
-            });
-            toaster.show(r.ok ? 'Guardado' : 'No se pudo guardar', r.ok ? 'success' : 'warning');
-            mutate();
+          onSi={async () => {
+            const r = await fetch(`/media/${m.id}`, { method: 'DELETE' });
+            toaster.show(r.ok ? 'Borrado' : 'No se pudo borrar', r.ok ? 'success' : 'warning');
+            recargarTodo();
           }}
         />
       ),
     });
 
-  const abrirSubtitulos = (tipo: 'subtitulos' | 'automatico', m: Medio) => {
-    if (tipo === 'automatico' && !cuentas.length) {
-      toaster.show('Conectá al menos una red para poder dejar borradores', 'warning');
-      return;
-    }
+  const descartar = (id: string) => guardarIds(leer(CLAVE_TRABAJOS, [] as string[]).filter((x) => x !== id));
+  const registrarTrabajo = (id: string) => {
+    const lista = leer(CLAVE_TRABAJOS, [] as string[]);
+    if (!lista.includes(id)) guardarIds([...lista, id]);
+  };
+
+  const abrirVista = (m: Medio) =>
+    modals.openModal({ title: nombreDe(m), closeOnClickOutside: true, children: <Vista medio={m} /> });
+
+  /** Un solo editor para todo: editar el video, sacar clips y cambiar los datos. */
+  const abrirEditor = (m: Medio | undefined, trabajo?: string | null, nombre?: string) => {
+    // si ese video ya tiene una edición en curso, se retoma
+    const enCursoDelMedio =
+      trabajo ||
+      (m &&
+        Object.entries(estados).find(
+          ([, t]) => t.opciones?.medioId === m.id && t.tipo !== 'clips' && (t.estado === 'revisar' || t.estado === 'procesando')
+        )?.[0]) ||
+      null;
     modals.openModal({
-      title: tipo === 'automatico' ? 'Editar y publicar' : 'Poner subtítulos',
+      title: m ? nombreDe(m) : nombre || 'Editar video',
+      size: 'min(1200px, 96vw)',
+      top: '24px',
       children: (close: () => void) => (
-        <OpcionesSubtitulos
-          tipo={tipo}
+        <EditorVideo
+          medio={m}
+          nombre={m ? nombreDe(m) : nombre || ''}
+          clientes={clientes}
           cuentas={cuentas}
           estilos={estilos}
+          trabajoInicial={enCursoDelMedio}
+          onTrabajo={registrarTrabajo}
+          onGuardado={recargarTodo}
           cerrar={close}
-          onEmpezar={(op) => empezar(tipo, m, op)}
         />
       ),
     });
   };
 
-  const abrirClips = (m: Medio) =>
-    modals.openModal({
-      title: 'Recortar en clips con subtítulos',
-      children: (close: () => void) => <OpcionesClips cerrar={close} onEmpezar={(op) => empezar('clips', m, op)} />,
-    });
-
-  const abrirEditor = (id: string, t: EstadoTrabajo) =>
-    modals.openModal({
-      title: `Revisar subtítulos · ${t.nombre}`,
-      children: (close: () => void) => (
-        <EditorSubtitulos
-          trabajoId={id}
-          trabajo={t}
-          estilos={estilos}
-          cerrar={close}
-          onGenerar={async (cues, estilo, posicion, cortes) => {
-            const r = await fetch(`/cns/trabajos/${encodeURIComponent(id)}/continuar`, {
-              method: 'POST',
-              body: JSON.stringify({ cues, estilo, posicion, cortes }),
-            });
-            const j = await r.json().catch(() => ({}));
-            toaster.show(r.ok ? 'Generando el video con tus subtítulos' : j?.message || 'No se pudo seguir', r.ok ? 'success' : 'warning');
-          }}
-        />
-      ),
-    });
-
   const abrirKit = (c: Cliente) =>
     modals.openModal({
       title: `Kit de marca · ${c.nombre}`,
+      size: 'min(760px, 96vw)',
       children: (close: () => void) => (
         <KitMarca
           cliente={c}
           cerrar={close}
+          onCambio={recargarTodo}
           onGuardar={async (marca) => {
             const r = await fetch(`/cns/clientes/${c.id}/marca`, { method: 'PUT', body: JSON.stringify(marca) });
             toaster.show(r.ok ? 'Marca guardada' : 'No se pudo guardar', r.ok ? 'success' : 'warning');
@@ -1579,8 +1947,17 @@ export const BibliotecaComponent: FC = () => {
                 </span>
                 <span className="shrink-0 flex items-center gap-[8px]">
                   {t.estado === 'revisar' ? (
-                    <button className={`${botonPrincipal} !h-[30px] !text-[13px]`} onClick={() => abrirEditor(id, t)}>
-                      Revisar subtítulos
+                    <button
+                      className={`${botonPrincipal} !h-[30px] !text-[13px]`}
+                      onClick={() =>
+                        abrirEditor(
+                          medios.find((x) => x.id === t.opciones?.medioId),
+                          id,
+                          t.nombre
+                        )
+                      }
+                    >
+                      Seguir editando
                     </button>
                   ) : t.estado === 'error' ? (
                     <>
@@ -1642,25 +2019,10 @@ export const BibliotecaComponent: FC = () => {
                     ? ` · ${clientes.find((c) => c.id === m.customerId)?.nombre || ''}`
                     : ''}
                 </div>
-                {esVideo(m.path) && (
-                  <>
-                    <button className={`${botonPrincipal} !h-[34px] !text-[13px] w-full`} onClick={() => abrirSubtitulos('automatico', m)}>
-                      Editar y publicar
-                    </button>
-                    <div className="grid grid-cols-2 gap-[6px]">
-                      <button className={boton} onClick={() => abrirSubtitulos('subtitulos', m)}>
-                        Subtítulos
-                      </button>
-                      <button className={boton} onClick={() => abrirClips(m)}>
-                        Clips
-                      </button>
-                    </div>
-                  </>
-                )}
-                <div className="grid grid-cols-3 gap-[6px]">
-                  <button className={boton} onClick={() => abrirEditar(m)}>
-                    Editar
-                  </button>
+                <button className={`${botonPrincipal} !h-[34px] !text-[13px] w-full`} onClick={() => abrirEditor(m)}>
+                  Editar
+                </button>
+                <div className="grid grid-cols-2 gap-[6px]">
                   <a className={boton} href={m.path} download target="_blank" rel="noreferrer">
                     Bajar
                   </a>

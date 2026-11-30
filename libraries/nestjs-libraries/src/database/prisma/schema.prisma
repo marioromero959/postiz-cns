@@ -381,6 +381,8 @@ model CnsMarca {
   colorTexto  String   @default("#ffffff")
   colorAcento String   @default("#0e82ec")
   logoPath    String?
+  fuenteNombre String?
+  fuentePath  String?
   web         String?
   tono        String?
   updatedAt   DateTime @updatedAt

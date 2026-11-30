@@ -61,7 +61,7 @@ const armarProps = (plantilla, formato, props) => {
   const m = props?.marca;
   if (m && typeof m === 'object') {
     salida.marca = {};
-    for (const k of ['colorFondo', 'colorTexto', 'colorAcento', 'logo', 'nombre']) {
+    for (const k of ['colorFondo', 'colorTexto', 'colorAcento', 'logo', 'nombre', 'fuente']) {
       if (typeof m[k] === 'string' && m[k].length < 600) salida.marca[k] = m[k];
     }
   }

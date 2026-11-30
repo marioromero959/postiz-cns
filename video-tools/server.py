@@ -14,7 +14,7 @@ Herramientas:
   quemar:      pone los subtítulos (los revisados) con un estilo sobre el video preparado por "transcribir".
   subtitulos:  transcribir + quemar, sin revisar.
   limpio:      transcribir cortando silencios + quemar, sin revisar.
-  clips:       AutoClip elige los mejores momentos y arma clips verticales con subtítulos.
+  clips:       la IA elige los mejores momentos sobre la transcripción y se cortan clips (subtítulos opcionales, sin efectos).
 
 Cuidado con el VPS (2 CPU compartidas con otros sistemas): todo se pasa a 1080p/30fps antes de procesar,
 los procesos corren con prioridad baja y con pocos hilos.
@@ -25,6 +25,7 @@ import os
 import queue
 import re
 import shutil
+import struct
 import subprocess
 import threading
 import time
@@ -297,7 +298,8 @@ def ass_color(hexa: str) -> str:
     return f"&H{alfa:02X}{b}{g}{r}".upper()
 
 
-def escribir_ass(cues: list, estilo: str, posicion: str, ancho: int, alto: int, destino: Path):
+def escribir_ass(cues: list, estilo: str, posicion: str, ancho: int, alto: int, destino: Path,
+                 familia: str = "Noto Sans"):
     e = ESTILOS.get(estilo) or ESTILOS["clasico"]
     vertical = alto >= ancho
     tam = round(alto * (0.042 if vertical else 0.062))
@@ -329,7 +331,7 @@ def escribir_ass(cues: list, estilo: str, posicion: str, ancho: int, alto: int, 
         "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, "
         "Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, "
         "MarginR, MarginV, Encoding",
-        f"Style: CNS,Noto Sans,{tam},{ass_color(e['texto'])},{ass_color(e['texto'])},{color_borde},{color_fondo},"
+        f"Style: CNS,{familia.replace(',', ' ')},{tam},{ass_color(e['texto'])},{ass_color(e['texto'])},{color_borde},{color_fondo},"
         f"{-1 if e['negrita'] else 0},0,0,0,100,100,0,0,{borde_estilo},{borde},{sombra},{alineacion},"
         f"{round(ancho * 0.08)},{round(ancho * 0.08)},{margen_v},1",
         "", "[Events]", "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text",
@@ -387,17 +389,18 @@ def aplicar_cortes_a_cues(cues: list, cortes: list) -> list:
 
 
 def quemar(base: Path, cues: list, estilo: str, posicion: str, carpeta: Path, t: dict, nombre: str,
-           desde: int, hasta: int, cortes: list = None) -> str:
+           desde: int, hasta: int, cortes: list = None, fuente=None) -> str:
     t["etapa"] = "poniendo los subtítulos en el video"
     ancho, alto = dimensiones(base)
     total = duracion(base)
     cortes = normalizar_cortes(cortes, total)
     if cortes:
         cues = aplicar_cortes_a_cues(cues, cortes)
-    escribir_ass(cues, estilo, posicion, ancho, alto, carpeta / "subs.ass")
+    familia, dir_fuentes = fuente if fuente else ("Noto Sans", FUENTES)
+    escribir_ass(cues, estilo, posicion, ancho, alto, carpeta / "subs.ass", familia)
     if not cortes:
         ffmpeg_con_progreso(
-            ["-i", str(base), "-vf", f"ass=subs.ass:fontsdir={FUENTES}", "-c:v", "libx264", "-preset", "veryfast",
+            ["-i", str(base), "-vf", f"ass=subs.ass:fontsdir={dir_fuentes}", "-c:v", "libx264", "-preset", "veryfast",
              "-crf", "21", "-c:a", "copy", "-movflags", "+faststart", nombre],
             total, t, desde, hasta, cwd=str(carpeta),
         )
@@ -415,7 +418,7 @@ def quemar(base: Path, cues: list, estilo: str, posicion: str, carpeta: Path, t:
         raise RuntimeError("Cortaste todo el video")
     expr = "+".join(f"between(t,{a:.3f},{b:.3f})" for a, b in quedan)
     (carpeta / "filtro.txt").write_text(
-        f"[0:v]select='{expr}',setpts=N/FRAME_RATE/TB,ass=subs.ass:fontsdir={FUENTES}[v];"
+        f"[0:v]select='{expr}',setpts=N/FRAME_RATE/TB,ass=subs.ass:fontsdir={dir_fuentes}[v];"
         f"[0:a]aselect='{expr}',asetpts=N/SR/TB[a]",
         encoding="utf-8",
     )
@@ -507,96 +510,199 @@ def tool_quemar(carpeta: Path, fuente: str, op: dict, t: dict) -> list:
     base = carpeta / "base.mp4"
     shutil.copy(WORK / base_job / "base.mp4", base)
     return [quemar(base, cues, op.get("estilo") or "clasico", op.get("posicion") or "abajo", carpeta, t,
-                   "subtitulado.mp4", 0, 100, op.get("cortes") or [])]
+                   "subtitulado.mp4", 0, 100, op.get("cortes") or [],
+                   fuente=preparar_fuente(op, carpeta))]
 
 
 def tool_subtitulos(carpeta: Path, fuente: str, op: dict, t: dict) -> list:
     cues = preparar_y_transcribir(carpeta, fuente, op, t, False, 70)
     return [quemar(carpeta / "base.mp4", cues, op.get("estilo") or "clasico", op.get("posicion") or "abajo",
-                   carpeta, t, "subtitulado.mp4", 70, 100)]
+                   carpeta, t, "subtitulado.mp4", 70, 100, fuente=preparar_fuente(op, carpeta))]
 
 
 def tool_limpio(carpeta: Path, fuente: str, op: dict, t: dict) -> list:
     cortar = str(op.get("cortar_silencios", "true")).lower() not in ("false", "0", "no")
     cues = preparar_y_transcribir(carpeta, fuente, op, t, cortar, 70)
     return [quemar(carpeta / "base.mp4", cues, op.get("estilo") or "clasico", op.get("posicion") or "abajo",
-                   carpeta, t, "limpio.mp4", 70, 100)]
+                   carpeta, t, "limpio.mp4", 70, 100, fuente=preparar_fuente(op, carpeta))]
+
+
+def familia_de_fuente(archivo: Path) -> str:
+    """Nombre de la familia de una fuente TTF/OTF (tabla 'name'), para usarla en los subtítulos."""
+    datos = archivo.read_bytes()
+    tablas = struct.unpack(">H", datos[4:6])[0]
+    for i in range(tablas):
+        etiqueta, _, inicio, _ = struct.unpack(">4sIII", datos[12 + 16 * i: 28 + 16 * i])
+        if etiqueta != b"name":
+            continue
+        _, cantidad, textos = struct.unpack(">HHH", datos[inicio:inicio + 6])
+        encontrados = {}
+        for j in range(cantidad):
+            plat, _, _, nid, largo, desp = struct.unpack(">HHHHHH", datos[inicio + 6 + 12 * j: inicio + 18 + 12 * j])
+            if nid not in (1, 16):
+                continue
+            crudo = datos[inicio + textos + desp: inicio + textos + desp + largo]
+            try:
+                texto = crudo.decode("utf-16-be") if plat in (0, 3) else crudo.decode("latin-1")
+            except UnicodeDecodeError:
+                continue
+            if texto.strip():
+                encontrados.setdefault(nid, texto.strip())
+        if encontrados:
+            return encontrados.get(1) or encontrados.get(16)
+    raise ValueError("No se pudo leer el nombre de la fuente")
+
+
+def preparar_fuente(op: dict, carpeta: Path):
+    """Si el cliente tiene tipografía en su kit de marca, la baja y devuelve (familia, carpeta)."""
+    url = str(op.get("fuente_url") or "")
+    if not re.match(r"^https?://", url):
+        return None
+    try:
+        ext = ".otf" if url.lower().split("?")[0].endswith(".otf") else ".ttf"
+        dir_fuentes = carpeta / "fuentes"
+        dir_fuentes.mkdir(exist_ok=True)
+        destino = dir_fuentes / f"marca{ext}"
+        req = urllib.request.Request(url, headers={"User-Agent": "cns-video-tools"})
+        with urllib.request.urlopen(req, timeout=60) as r:
+            datos = r.read(4 * 1024 * 1024 + 1)
+        if len(datos) > 4 * 1024 * 1024 or datos[:4] not in (b"\x00\x01\x00\x00", b"OTTO", b"true"):
+            raise ValueError("no es una fuente TTF/OTF")
+        destino.write_bytes(datos)
+        return familia_de_fuente(destino), dir_fuentes
+    except Exception as e:  # sin la fuente de la marca se usa la de siempre
+        log("no se pudo usar la fuente de la marca:", e)
+        return None
+
+
+def llm_json(sistema: str, usuario: str) -> dict:
+    """Pide una respuesta JSON al LLM (OpenRouter)."""
+    cuerpo = json.dumps({
+        "model": LLM_MODEL,
+        "temperature": 0.3,
+        "response_format": {"type": "json_object"},
+        "messages": [{"role": "system", "content": sistema}, {"role": "user", "content": usuario}],
+    }).encode()
+    req = urllib.request.Request(
+        LLM_BASE.rstrip("/") + "/chat/completions", data=cuerpo,
+        headers={"Content-Type": "application/json", "Authorization": f"Bearer {LLM_KEY}"},
+    )
+    with urllib.request.urlopen(req, timeout=180) as r:
+        respuesta = json.loads(r.read())
+    texto = respuesta["choices"][0]["message"]["content"]
+    texto = texto[texto.index("{"): texto.rindex("}") + 1]
+    return json.loads(texto)
+
+
+LARGOS = {"corto": (15, 30), "medio": (30, 60), "largo": (60, 90)}
+
+
+def elegir_momentos(cues: list, total: float, maximo: int, minimo: float, tope: float, instruccion: str) -> list:
+    """La IA elige momentos distintos y que no se pisan; devuelve [(inicio, fin, titulo)]."""
+    lista = "\n".join(f"[{i}] {c['inicio']:.1f}-{c['fin']:.1f}s {c['texto']}" for i, c in enumerate(cues))
+    sistema = (
+        "Sos editor de video para redes sociales (Reels, TikTok, Shorts) de negocios argentinos. "
+        "Elegís los fragmentos de un video que funcionan solos como clips: arrancan con algo que engancha "
+        "y terminan cuando la idea cierra. Respondés solo JSON."
+    )
+    usuario = (
+        f"Elegí hasta {maximo} momentos DISTINTOS para clips de entre {minimo:.0f} y {tope:.0f} segundos. "
+        "No pueden superponerse ni repetir la misma idea. Si el video no da para tantos, devolvé menos. "
+        "Cada clip va desde el inicio de una línea hasta el final de otra (usá los números entre corchetes). "
+        + (f"Qué buscar: {instruccion}. " if instruccion else "")
+        + 'Formato: {"clips":[{"desde":0,"hasta":5,"titulo":"título corto del clip"}]}\n\n'
+        f"Transcripción ({total:.0f} s):\n{lista}"
+    )
+    datos = llm_json(sistema, usuario)
+    elegidos = []
+    for c in datos.get("clips") or []:
+        try:
+            i, j = int(c.get("desde")), int(c.get("hasta"))
+        except (TypeError, ValueError):
+            continue
+        if not (0 <= i <= j < len(cues)):
+            continue
+        # si se pasa del máximo, se acorta por líneas
+        while j > i and cues[j]["fin"] - cues[i]["inicio"] > tope * 1.15:
+            j -= 1
+        a = max(0.0, cues[i]["inicio"] - 0.2)
+        b = min(total, cues[j]["fin"] + 0.35)
+        if b - a < min(5.0, minimo * 0.5):
+            continue
+        # descartar los que se pisan con uno ya elegido
+        if any(min(b, y) - max(a, x) > 0.25 * min(b - a, y - x) for x, y, _ in elegidos):
+            continue
+        elegidos.append((a, b, str(c.get("titulo") or "").strip()[:80]))
+        if len(elegidos) >= maximo:
+            break
+    return sorted(elegidos)
 
 
 def tool_clips(carpeta: Path, fuente: str, op: dict, t: dict) -> list:
-    plataforma = op.get("plataforma") if op.get("plataforma") in PLATAFORMAS else "youtube_shorts"
+    """Clips para Reels: la IA elige los momentos y nosotros cortamos. Sin efectos; subtítulos solo si se piden."""
     maximo = max(1, min(int(op.get("maximo") or 3), 5))
-    idioma = op.get("idioma") if op.get("idioma") in IDIOMAS else "es"
-    video = preparar(fuente, carpeta, t, hasta=15)
+    minimo, tope = LARGOS.get(str(op.get("largo") or "corto"), LARGOS["corto"])
+    sub = str(op.get("subtitulos", "true")).lower() not in ("false", "0", "no")
+    cortar = str(op.get("cortar_silencios", "true")).lower() not in ("false", "0", "no")
+    vertical = str(op.get("vertical", "true")).lower() not in ("false", "0", "no")
+    estilo, posicion = op.get("estilo") or "clasico", op.get("posicion") or "abajo"
+    instruccion = str(op.get("instruccion") or "").strip()[:500]
 
-    # Subtítulos con nuestro Whisper: AutoClip los usa en vez de bajar su propio modelo
-    palabras, total = palabras_whisper(video, idioma, t, 15, 40)
-    escribir_srt(cues_desde_palabras(palabras, [(0.0, total)]), carpeta / "entrada.srt")
+    video = preparar(fuente, carpeta, t, hasta=10)
+    palabras, total = palabras_whisper(video, "es", t, 10, 35)
+    cues = corregir_con_ia(cues_desde_palabras(palabras, [(0.0, total)]), carpeta, "", t)
+    t["texto"] = " ".join(c["texto"] for c in cues)[:8000]
+    t["progreso"] = 45
 
-    t["etapa"] = "buscando los mejores momentos y armando los clips"
-    env = dict(os.environ)
-    env.update({
-        "AUTOCLIP_DATA_DIR": str(carpeta / "autoclip"),
-        "LLM_PROVIDER": "openai",
-        "API_OPENAI_API_KEY": LLM_KEY,
-        "AUTOCLIP_API_KEY": LLM_KEY,
-        "OPENAI_BASE_URL": LLM_BASE,
-        "API_MODEL_NAME": LLM_MODEL,
-        "PROCESSING_MAX_CLIPS_PER_COLLECTION": str(maximo),
-        # temporales en el mismo disco que el proyecto (AutoClip mueve archivos con os.replace)
-        "TMPDIR": str(carpeta / "tmp"),
-    })
-    (carpeta / "tmp").mkdir(exist_ok=True)
-    cmd = ["nice", "-n", "15", "autoclip", "produce", str(video), "--srt", str(carpeta / "entrada.srt"),
-           "--platform", plataforma, "--json", "--timeout", str(3 * 3600)]
-    # Sin indicación, AutoClip a veces toma una charla con poca imagen como si fuera un video de juegos
-    instruccion = str(op.get("instruccion") or "").strip() or (
-        "Es una charla, entrevista o contenido de un negocio (no es un video de juegos). "
-        "Buscá los momentos más útiles, claros o llamativos para redes."
-    )
-    cmd += ["--instruction", instruccion[:500]]
-    # AutoClip no informa avance: se estima por el tiempo (unos 2 minutos por minuto de video)
-    estimado = max(60.0, total * 2.0)
-    inicio = time.time()
-    p = subprocess.Popen(cmd, cwd=str(carpeta), env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
-    while p.poll() is None:
-        t["progreso"] = 40 + int(min(0.95, (time.time() - inicio) / estimado) * 55)
-        time.sleep(2)
-    stdout, stderr = p.communicate()
-    try:
-        datos = json.loads(stdout[stdout.index("{"):])
-    except Exception:
-        raise RuntimeError("AutoClip no respondió: " + " | ".join((stderr or stdout or "").strip().splitlines()[-4:])[:600])
-    if not datos.get("ok"):
-        detalle = datos.get("error") or (datos.get("analysis") or {}).get("error") or datos.get("stage")
-        raise RuntimeError(f"AutoClip falló: {detalle}")
+    t["etapa"] = "buscando los mejores momentos"
+    if total < minimo + 4:
+        if total < 6:
+            raise RuntimeError("El video es muy corto para sacar clips")
+        momentos = [(0.0, total, "")]  # no da para más de uno: se usa entero
+    else:
+        momentos = elegir_momentos(cues, total, maximo, minimo, tope, instruccion)
+    if not momentos:
+        raise RuntimeError("La IA no encontró momentos que funcionen solos: probá con otra indicación")
+    t["detalle"] = {"pedidos": maximo, "encontrados": len(momentos), "titulos": [m[2] for m in momentos]}
+    t["progreso"] = 50
 
-    rutas = []
-
-    def juntar(x):
-        if isinstance(x, dict):
-            for v in x.values():
-                juntar(v)
-        elif isinstance(x, list):
-            for v in x:
-                juntar(v)
-        elif isinstance(x, str) and x.lower().endswith(".mp4") and Path(x).exists():
-            rutas.append(Path(x))
-
-    juntar(datos)
-    if not rutas:
-        rutas = sorted((carpeta / "autoclip").rglob("*.mp4"), key=lambda r: r.stat().st_mtime)
-        rutas = [r for r in rutas if r.name not in ("entrada.mp4", "preparado.mp4")]
-    vistos, archivos = set(), []
-    for r in rutas:
-        if r.resolve() in vistos or len(archivos) >= maximo:
-            continue
-        vistos.add(r.resolve())
-        nombre = f"clip-{len(archivos) + 1}.mp4"
-        shutil.copy(r, carpeta / nombre)
+    ancho, alto = dimensiones(video)
+    recorte = ["-vf", "crop='min(iw,ih*9/16)':ih"] if vertical and ancho > alto else []
+    fuente_marca = preparar_fuente(op, carpeta) if sub else None
+    archivos, n = [], len(momentos)
+    for k, (a, b, _) in enumerate(momentos):
+        desde = 50 + int(50 * k / n)
+        mitad = desde + int(25 / n)
+        hasta = 50 + int(50 * (k + 1) / n)
+        t["etapa"] = f"armando el clip {k + 1} de {n}"
+        base = carpeta / f"base-{k}.mp4"
+        ffmpeg_con_progreso(
+            ["-ss", f"{a:.3f}", "-to", f"{b:.3f}", "-i", str(video), *recorte, "-c:v", "libx264", "-preset",
+             "veryfast", "-crf", "21", "-c:a", "aac", "-b:a", "160k", "-movflags", "+faststart", str(base)],
+            b - a, t, desde, mitad,
+        )
+        dur = duracion(base)
+        cues_k = [
+            {"inicio": round(max(0.0, c["inicio"] - a), 3), "fin": round(min(dur, c["fin"] - a), 3), "texto": c["texto"]}
+            for c in cues if c["fin"] > a + 0.1 and c["inicio"] < b - 0.1
+        ]
+        cortes = []
+        if cortar:
+            dentro = [(max(0.0, x - a), min(dur, y - a), w) for x, y, w in palabras if y > a and x < b]
+            _, tramos = tramos_sin_silencios(dentro, dur)
+            previo = 0.0
+            for x, y in tramos:
+                if x - previo > 0.05:
+                    cortes.append((previo, x))
+                previo = y
+            if dur - previo > 0.05:
+                cortes.append((previo, dur))
+        nombre = f"clip-{k + 1}.mp4"
+        quemar(base, cues_k if sub else [], estilo, posicion, carpeta, t, nombre, mitad, hasta, cortes,
+               fuente=fuente_marca)
+        base.unlink(missing_ok=True)
         archivos.append(nombre)
-    if not archivos:
-        raise RuntimeError("AutoClip no encontró momentos para recortar (probá con un video más largo o con charla)")
+    t["etapa"] = "listo"
     return archivos
 
 

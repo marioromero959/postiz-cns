@@ -11,7 +11,7 @@ import {
   colores,
   Marca,
   durFrase,
-  fuentesCss,
+  Fuentes,
   lineas,
   tamanoTitulo,
   useEntrada,
@@ -102,7 +102,7 @@ export const ReelTexto: React.FC<ReelTextoProps> = (props) => {
   const lista = escenas(props);
   return (
     <AbsoluteFill style={{ background: color.fondo }}>
-      <style>{fuentesCss}</style>
+      <Fuentes marca={props.marca} />
       {lista.map((e, i) => (
         <Sequence key={i} from={e.desde} durationInFrames={e.dur}>
           <Escena dur={e.dur} ultima={e.tipo === 'cierre'}>
