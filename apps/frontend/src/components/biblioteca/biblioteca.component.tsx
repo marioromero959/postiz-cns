@@ -233,7 +233,7 @@ const KitMarca: FC<{
     new FontFace(familia, `url(${fuente.path})`)
       .load()
       .then((f) => {
-        document.fonts.add(f);
+        (document.fonts as any).add(f);
         setFamiliaPrevia(familia);
       })
       .catch(() => setFamiliaPrevia(''));

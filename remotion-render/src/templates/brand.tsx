@@ -52,7 +52,7 @@ export const Fuentes: React.FC<{ marca?: Marca }> = ({ marca }) => {
     Promise.all(
       ['Bebas Neue', 'Manrope'].map((familia) =>
         new FontFace(familia, `url(${url})`).load().then((f) => {
-          document.fonts.add(f);
+          (document.fonts as any).add(f);
         }),
       ),
     )
