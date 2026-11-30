@@ -94,6 +94,10 @@ const procesarCola = async () => {
       concurrency: CONCURRENCIA,
       jpegQuality: 85,
       chromiumOptions: { gl: 'swiftshader' },
+      // videos grabados: caché de fotogramas acotada (con 2,5 GB de RAM se queda sin memoria) y más margen por fotograma
+      offthreadVideoCacheSizeInBytes: 256 * 1024 * 1024,
+      offthreadVideoThreads: 1,
+      timeoutInMilliseconds: 120000,
       onProgress: ({ progress }) => {
         t.progreso = Math.round(progress * 100);
       },

@@ -170,11 +170,7 @@ const Subtitulo: React.FC<{ p: EdicionProps; base: number }> = ({ p, base }) => 
             ? palabras.map((w, k) => (
                 <React.Fragment key={k}>
                   <span
-                    style={{
-                      color: k === activa ? acento : undefined,
-                      display: 'inline-block',
-                      transform: k === activa ? 'scale(1.08)' : undefined,
-                    }}
+                    style={{ color: k === activa ? acento : undefined }}
                   >
                     {w.t}
                   </span>
