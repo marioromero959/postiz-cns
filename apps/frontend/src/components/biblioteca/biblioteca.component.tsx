@@ -41,6 +41,10 @@ interface VideoMarca {
   cierre: boolean;
   cierreTexto: string;
   subtitulos: boolean;
+  /** '' = el color del estilo elegido */
+  colorTexto: string;
+  /** '' = el color de acento de la marca */
+  resaltado: string;
 }
 const videoDeMarca = (m?: Marca | null): VideoMarca => {
   let v: any = {};
@@ -57,7 +61,46 @@ const videoDeMarca = (m?: Marca | null): VideoMarca => {
     cierre: v.cierre !== false,
     cierreTexto: v.cierreTexto || 'Escribinos',
     subtitulos: v.subtitulos !== false,
+    colorTexto: v.colorTexto || '',
+    resaltado: v.resaltado || '',
   };
+};
+
+/** Color del texto de los subtítulos y de la palabra que se resalta. Vacío = el del estilo / el acento de la marca. */
+const ColoresSubtitulo: FC<{
+  colorTexto: string;
+  resaltado: string;
+  porDefectoTexto: string;
+  porDefectoResaltado: string;
+  karaoke: boolean;
+  onCambio: (c: { colorTexto?: string; resaltado?: string }) => void;
+}> = ({ colorTexto, resaltado, porDefectoTexto, porDefectoResaltado, karaoke, onCambio }) => {
+  const fila = (titulo: string, valor: string, defecto: string, clave: 'colorTexto' | 'resaltado', nota: string) => (
+    <div className="flex items-center gap-[10px] text-[13px]">
+      <input
+        type="color"
+        value={valor || defecto}
+        onChange={(e) => onCambio({ [clave]: e.target.value })}
+        className="h-[34px] w-[48px] bg-transparent cursor-pointer"
+        aria-label={titulo}
+      />
+      <span className="flex-1">
+        {titulo}
+        <span className="opacity-60"> · {valor ? 'elegido' : nota}</span>
+      </span>
+      {valor && (
+        <button type="button" className="text-[12px] underline opacity-70" onClick={() => onCambio({ [clave]: '' })}>
+          Volver al original
+        </button>
+      )}
+    </div>
+  );
+  return (
+    <div className="flex flex-col gap-[8px]">
+      {fila('Color del texto', colorTexto, porDefectoTexto, 'colorTexto', 'el del estilo')}
+      {karaoke && fila('Color de la palabra resaltada', resaltado, porDefectoResaltado, 'resaltado', 'el acento de la marca')}
+    </div>
+  );
 };
 
 interface Cliente {
@@ -453,7 +496,15 @@ const KitMarca: FC<{
             <Interruptor
               activo={video.karaoke}
               onCambio={(v) => cambiarVideo({ karaoke: v })}
-              texto="Resaltar palabra por palabra con el color de acento"
+              texto="Resaltar palabra por palabra"
+            />
+            <ColoresSubtitulo
+              colorTexto={video.colorTexto}
+              resaltado={video.resaltado}
+              porDefectoTexto={estilos.find((e) => e.id === video.estilo)?.texto || '#ffffff'}
+              porDefectoResaltado={colorAcento || '#ffd400'}
+              karaoke={video.karaoke}
+              onCambio={(c) => cambiarVideo(c)}
             />
           </>
         )}
@@ -784,6 +835,8 @@ interface EdicionEd {
   estilo: string;
   posicion: 'abajo' | 'centro' | 'arriba';
   karaoke: boolean;
+  colorTexto: string;
+  resaltado: string;
   gancho: string;
   cierre: { activo: boolean; texto: string; web: string };
 }
@@ -834,6 +887,8 @@ const EditorSubtitulos: FC<{
     estilo: trabajo.edicion?.estilo || 'clasico',
     posicion: trabajo.edicion?.posicion || 'abajo',
     karaoke: trabajo.edicion?.karaoke ?? true,
+    colorTexto: trabajo.edicion?.colorTexto || '',
+    resaltado: trabajo.edicion?.resaltado || '',
     gancho: trabajo.edicion?.gancho || '',
     cierre: {
       activo: trabajo.edicion?.cierre?.activo ?? true,
@@ -883,10 +938,11 @@ const EditorSubtitulos: FC<{
       cues,
       subtitulos: edicion.subtitulos,
       estilo: est
-        ? { texto: est.texto, borde: est.borde, caja: est.caja, negrita: est.negrita }
-        : { texto: '#ffffff', borde: '#000000', caja: null, negrita: true },
+        ? { texto: edicion.colorTexto || est.texto, borde: est.borde, caja: est.caja, negrita: est.negrita }
+        : { texto: edicion.colorTexto || '#ffffff', borde: '#000000', caja: null, negrita: true },
       posicion: edicion.posicion,
       karaoke: edicion.karaoke,
+      resaltado: edicion.resaltado || undefined,
       gancho: edicion.gancho,
       cierre: edicion.cierre,
       marca: marca
@@ -1354,7 +1410,15 @@ const EditorSubtitulos: FC<{
                   <Interruptor
                     activo={edicion.karaoke}
                     onCambio={(v) => cambiarEdicion({ karaoke: v })}
-                    texto="Resaltar palabra por palabra (con el color de acento de la marca)"
+                    texto="Resaltar palabra por palabra"
+                  />
+                  <ColoresSubtitulo
+                    colorTexto={edicion.colorTexto}
+                    resaltado={edicion.resaltado}
+                    porDefectoTexto={est?.texto || '#ffffff'}
+                    porDefectoResaltado={marca?.colorAcento || '#ffd400'}
+                    karaoke={edicion.karaoke}
+                    onCambio={(c) => cambiarEdicion(c)}
                   />
                 </>
               )}

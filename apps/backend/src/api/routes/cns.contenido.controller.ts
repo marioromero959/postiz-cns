@@ -152,6 +152,8 @@ export class CnsContenidoController {
         cierre?: boolean;
         cierreTexto?: string;
         subtitulos?: boolean;
+        colorTexto?: string;
+        resaltado?: string;
       };
     }
   ) {
@@ -167,6 +169,8 @@ export class CnsContenidoController {
         cierre: v.cierre !== false,
         cierreTexto: String(v.cierreTexto || 'Escribinos').slice(0, 80),
         subtitulos: v.subtitulos !== false,
+        colorTexto: /^#[0-9a-fA-F]{6}$/.test(String(v.colorTexto || '')) ? v.colorTexto : '',
+        resaltado: /^#[0-9a-fA-F]{6}$/.test(String(v.resaltado || '')) ? v.resaltado : '',
       });
     }
     for (const k of ['colorFondo', 'colorTexto', 'colorAcento'] as const) {

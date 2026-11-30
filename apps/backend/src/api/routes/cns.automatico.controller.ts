@@ -70,6 +70,9 @@ interface Edicion {
   estilo: string;
   posicion: 'abajo' | 'centro' | 'arriba';
   karaoke: boolean;
+  /** Colores elegidos a mano ('' = el del estilo / el acento de la marca) */
+  colorTexto: string;
+  resaltado: string;
   gancho: string;
   cierre: { activo: boolean; texto: string; web: string };
 }
@@ -156,11 +159,15 @@ const limpiarCortes = (lista: any): [number, number][] =>
     .map((c: any) => [num(c?.[0]), num(c?.[1])] as [number, number])
     .filter(([a, b]) => b > a);
 
+const hex = (v: any) => (/^#[0-9a-fA-F]{6}$/.test(String(v || '')) ? String(v) : '');
+
 const limpiarEdicion = (e: any, previa?: Edicion): Edicion => ({
   subtitulos: e?.subtitulos ?? previa?.subtitulos ?? true,
   estilo: String(e?.estilo || previa?.estilo || 'clasico').slice(0, 40),
   posicion: ['abajo', 'centro', 'arriba'].includes(e?.posicion) ? e.posicion : previa?.posicion || 'abajo',
   karaoke: e?.karaoke ?? previa?.karaoke ?? true,
+  colorTexto: hex(e?.colorTexto ?? previa?.colorTexto),
+  resaltado: hex(e?.resaltado ?? previa?.resaltado),
   gancho: String(e?.gancho ?? previa?.gancho ?? '').slice(0, 90),
   cierre: {
     activo: e?.cierre?.activo ?? previa?.cierre?.activo ?? true,
@@ -577,6 +584,8 @@ export class CnsAutomaticoController implements OnModuleInit {
       estilo: op.estilo || v.estilo || 'clasico',
       posicion: op.posicion || v.posicion || 'abajo',
       karaoke: v.karaoke ?? true,
+      colorTexto: v.colorTexto || '',
+      resaltado: v.resaltado || '',
       gancho: '',
       cierre: { activo: v.cierre ?? true, texto: v.cierreTexto || 'Escribinos', web: marca?.m?.web || '' },
     });
@@ -599,9 +608,13 @@ export class CnsAutomaticoController implements OnModuleInit {
       cortes,
       cues,
       subtitulos: edicion.subtitulos,
-      estilo: await this.estiloPorId(edicion.estilo),
+      estilo: await (async () => {
+        const e = await this.estiloPorId(edicion.estilo);
+        return edicion.colorTexto ? { ...e, texto: edicion.colorTexto } : e;
+      })(),
       posicion: edicion.posicion,
       karaoke: edicion.karaoke,
+      resaltado: edicion.resaltado || undefined,
       gancho: edicion.gancho,
       cierre: edicion.cierre,
       marca: marca
