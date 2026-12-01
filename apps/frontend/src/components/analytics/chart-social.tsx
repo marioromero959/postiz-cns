@@ -5,6 +5,16 @@ import DrawChart from 'chart.js/auto';
 import { TotalList } from '@gitroom/frontend/components/analytics/stars.and.forks.interface';
 import { chunk } from 'lodash';
 import useCookie from 'react-use-cookie';
+import dayjs from 'dayjs';
+
+// CNS: fechas cortas (DD/MM) en el eje
+const corta = (d: string) =>
+  String(d)
+    .split(' - ')
+    .map((p) => (dayjs(p).isValid() ? dayjs(p).format('DD/MM') : p))
+    .join(' – ');
+const compacto = (n: number) =>
+  new Intl.NumberFormat('es-AR', { notation: 'compact', maximumFractionDigits: 1 }).format(n);
 
 function mergeDataPoints(data: TotalList[], numPoints: number): TotalList[] {
   const res = chunk(data, Math.ceil(data.length / numPoints));
@@ -24,7 +34,8 @@ export const ChartSocial: FC<{
   const [mode] = useCookie('mode', 'dark');
 
   const list = useMemo(() => {
-    const merged = data.length < 7 ? data : mergeDataPoints(data, 7);
+    // CNS: hasta 15 puntos (antes se agrupaba todo en 7)
+    const merged = data.length <= 15 ? data : mergeDataPoints(data, 15);
     if (merged.length === 1) {
       return [
         // duplicating single datapoints metrics for chart to display a line on analytics
@@ -88,13 +99,24 @@ export const ChartSocial: FC<{
         scales: {
           y: {
             beginAtZero: true,
-            display: false,
+            display: true,
+            border: { display: false },
+            grid: { color: mode === 'dark' ? 'rgba(255,255,255,0.06)' : 'rgba(0,0,0,0.06)' },
+            ticks: {
+              color: mode === 'dark' ? '#9c9c9c' : '#6b7280',
+              maxTicksLimit: 4,
+              font: { size: 10 },
+              callback: (v) => compacto(Number(v)),
+            },
           },
           x: {
-            display: false,
+            display: true,
+            grid: { display: false },
             ticks: {
-              stepSize: 10,
-              maxTicksLimit: 7,
+              color: mode === 'dark' ? '#9c9c9c' : '#6b7280',
+              maxTicksLimit: 5,
+              maxRotation: 0,
+              font: { size: 10 },
             },
           },
         },
@@ -124,7 +146,7 @@ export const ChartSocial: FC<{
         },
       },
       data: {
-        labels: list.map((row) => row.date),
+        labels: list.map((row) => corta(row.date)),
         datasets: [
           {
             borderColor: colors.border,
@@ -134,7 +156,7 @@ export const ChartSocial: FC<{
             fill: true,
             data: list.map((row) => row.total),
             tension: 0.4,
-            pointRadius: 0,
+            pointRadius: list.length <= 15 ? 2 : 0,
             pointHoverRadius: 6,
             pointHoverBackgroundColor: colors.border,
             pointHoverBorderColor: mode === 'dark' ? '#1e1d1d' : '#fff',

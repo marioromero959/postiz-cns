@@ -17,6 +17,7 @@ import { useVariables } from '@gitroom/react/helpers/variable.context';
 import useCookie from 'react-use-cookie';
 import { SVGLine } from '@gitroom/frontend/components/launches/launches.component';
 import { LoadingComponent } from '@gitroom/frontend/components/layout/loading';
+import { TodasLasRedes } from '@gitroom/frontend/components/platform-analytics/todas.las.redes';
 const allowedIntegrations = [
   'facebook',
   'instagram',
@@ -36,7 +37,8 @@ export const PlatformAnalytics = () => {
   const router = useRouter();
   const { disableXAnalytics } = useVariables();
 
-  const [current, setCurrent] = useState(0);
+  // CNS: -1 = todas las redes juntas (vista por defecto)
+  const [current, setCurrent] = useState(-1);
   const [key, setKey] = useState(7);
   const [refresh, setRefresh] = useState(false);
   const [collapseMenu, setCollapseMenu] = useCookie('collapseMenu', '0');
@@ -69,11 +71,14 @@ export const PlatformAnalytics = () => {
     );
   }, [data]);
   const currentIntegration = useMemo(() => {
-    return sortedIntegrations[current];
+    return current >= 0 ? sortedIntegrations[current] : undefined;
   }, [current, sortedIntegrations]);
   const options = useMemo(() => {
     if (!currentIntegration) {
-      return [];
+      return [
+        { key: 7, value: t('7_days', '7 Days') },
+        { key: 30, value: t('30_days', '30 Days') },
+      ];
     }
     const arr = [];
     if (
@@ -129,14 +134,11 @@ export const PlatformAnalytics = () => {
     return arr;
   }, [currentIntegration]);
   const keys = useMemo(() => {
-    if (!currentIntegration) {
-      return 7;
-    }
     if (options.find((p) => p.key === key)) {
       return key;
     }
     return options[0]?.key;
-  }, [key, currentIntegration]);
+  }, [key, currentIntegration, options]);
 
   if (isLoading) {
     return (
@@ -207,6 +209,24 @@ export const PlatformAnalytics = () => {
               </svg>
             </div>
           </div>
+          <div
+            onClick={() => {
+              setRefresh(true);
+              setTimeout(() => setRefresh(false), 10);
+              setCurrent(-1);
+            }}
+            className={clsx(
+              'flex gap-[12px] items-center justify-center hover:bg-boxHover rounded-e-[8px] cursor-pointer',
+              current !== -1 && 'opacity-40 hover:opacity-100'
+            )}
+          >
+            <div className="w-[36px] h-[36px] min-w-[36px] rounded-[8px] bg-[#0E82EC] text-white flex items-center justify-center">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round">
+                <path d="M4 20V10M10 20V4M16 20v-7M22 20H2" />
+              </svg>
+            </div>
+            <div className="flex-1 whitespace-nowrap font-[600] group-[.sidebar]:hidden">Todas las redes</div>
+          </div>
           {sortedIntegrations.map((integration, index) => (
             <div
               key={integration.id}
@@ -226,7 +246,7 @@ export const PlatformAnalytics = () => {
               }}
               className={clsx(
                 'flex gap-[12px] items-center group/profile justify-center hover:bg-boxHover rounded-e-[8px]',
-                currentIntegration.id !== integration.id &&
+                currentIntegration?.id !== integration.id &&
                   'opacity-20 hover:opacity-100 cursor-pointer'
               )}
             >
@@ -294,6 +314,9 @@ export const PlatformAnalytics = () => {
               </Select>
             </div>
             <div className="flex-1">
+              {!!keys && current === -1 && !refresh && (
+                <TodasLasRedes redes={sortedIntegrations} dias={keys} />
+              )}
               {!!keys && !!currentIntegration && !refresh && (
                 <RenderAnalytics integration={currentIntegration} date={keys} />
               )}

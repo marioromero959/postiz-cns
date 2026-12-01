@@ -98,7 +98,7 @@ const AnalyticsCard: FC<{
           <>
             {/* Chart */}
             <div className="flex-1 px-[12px] py-[8px]">
-              <div className="h-[120px] relative">
+              <div className="h-[170px] relative">
                 <ChartSocial data={item.data} color={color} key={`chart-${index}`} />
               </div>
             </div>
