@@ -5,6 +5,7 @@
 import { CSSProperties, FC, PointerEvent as ReactPointerEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import useSWR from 'swr';
 import { useFetch } from '@gitroom/helpers/utils/custom.fetch';
+import { clienteActivo } from '@gitroom/frontend/components/new-layout/cliente.activo';
 import { useToaster } from '@gitroom/react/toaster/toaster';
 import { useModals } from '@gitroom/frontend/components/layout/new-modal';
 import { useVariables } from '@gitroom/react/helpers/variable.context';
@@ -2096,7 +2097,8 @@ export const BibliotecaComponent: FC = () => {
   useEffect(() => {
     const guardado = leer(CLAVE_AL_SUBIR, { modo: 'automatico', cuenta: '' } as AlSubir);
     setAlSubir(['nada', 'automatico', 'editar'].includes(guardado.modo) ? guardado : { modo: 'automatico', cuenta: '' });
-    setCliente(leer(CLAVE_CLIENTE, 'todos'));
+    // con un cliente elegido en el logo de CNS, la biblioteca arranca en ese cliente
+    setCliente(clienteActivo() || leer(CLAVE_CLIENTE, 'todos'));
   }, []);
 
   const elegirCliente = (c: string) => {

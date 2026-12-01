@@ -18,6 +18,7 @@ import { randomUUID } from 'crypto';
 import { ApiTags } from '@nestjs/swagger';
 import { Organization } from '@prisma/client';
 import { GetOrgFromRequest } from '@gitroom/nestjs-libraries/user/org.from.request';
+import { ClienteActivo } from '@gitroom/backend/api/routes/cns.cliente.activo';
 import { PrismaService } from '@gitroom/nestjs-libraries/database/prisma/prisma.service';
 
 /**
@@ -46,9 +47,14 @@ export class CnsContenidoController {
   // ---------------- Clientes y marca ----------------
 
   @Get('/clientes')
-  async clientes(@GetOrgFromRequest() org: Organization) {
+  async clientes(
+    @GetOrgFromRequest() org: Organization,
+    @ClienteActivo() activo: string | null,
+    @Query('todos') todos?: string
+  ) {
+    // con un cliente elegido en el logo, las pantallas solo ven ese (el selector del logo pide ?todos=1)
     const lista = await this._prisma.customer.findMany({
-      where: { orgId: org.id, deletedAt: null },
+      where: { orgId: org.id, deletedAt: null, ...(activo && !todos ? { id: activo } : {}) },
       orderBy: { name: 'asc' },
       include: {
         cnsMarca: true,
@@ -197,11 +203,21 @@ export class CnsContenidoController {
 
   /** cliente = "general" (método) o el id de un cliente. Sin parámetro: todas. */
   @Get('/cerebro')
-  async notas(@GetOrgFromRequest() org: Organization, @Query('cliente') cliente?: string) {
+  async notas(
+    @GetOrgFromRequest() org: Organization,
+    @ClienteActivo() activo: string | null,
+    @Query('cliente') cliente?: string
+  ) {
     const notas = await this._prisma.cnsNota.findMany({
       where: {
         orgId: org.id,
-        ...(cliente === 'general' ? { customerId: null } : cliente ? { customerId: cliente } : {}),
+        ...(cliente === 'general'
+          ? { customerId: null }
+          : cliente
+          ? { customerId: cliente }
+          : activo
+          ? { OR: [{ customerId: null }, { customerId: activo }] }
+          : {}),
       },
       orderBy: [{ orden: 'asc' }, { titulo: 'asc' }],
       select: { id: true, titulo: true, tipo: true, usarEnIa: true, orden: true, customerId: true, updatedAt: true, contenido: true },

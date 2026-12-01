@@ -14,6 +14,7 @@ import {
 } from '@nestjs/common';
 import { Request, Response } from 'express';
 import { GetOrgFromRequest } from '@gitroom/nestjs-libraries/user/org.from.request';
+import { ClienteActivo } from '@gitroom/backend/api/routes/cns.cliente.activo';
 import { Organization } from '@prisma/client';
 import { MediaService } from '@gitroom/nestjs-libraries/database/prisma/media/media.service';
 import { ApiTags } from '@nestjs/swagger';
@@ -225,9 +226,11 @@ export class MediaController {
     @GetOrgFromRequest() org: Organization,
     @Query('page') page: number,
     @Query('search') search?: string,
-    @Query('cliente') cliente?: string
+    @Query('cliente') cliente?: string,
+    @ClienteActivo() activo?: string | null
   ) {
-    return this._mediaService.getMedia(org.id, page, search, cliente);
+    // CNS: sin un cliente pedido (o 'todos') se usa el elegido en el logo
+    return this._mediaService.getMedia(org.id, page, search, (!cliente || cliente === 'todos') && activo ? activo : cliente);
   }
 
   @Get('/video-options')

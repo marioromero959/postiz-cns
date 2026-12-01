@@ -13,6 +13,7 @@ import { ApiTags } from '@nestjs/swagger';
 import { Organization } from '@prisma/client';
 import OpenAI from 'openai';
 import { GetOrgFromRequest } from '@gitroom/nestjs-libraries/user/org.from.request';
+import { ClienteActivo } from '@gitroom/backend/api/routes/cns.cliente.activo';
 import { PrismaService } from '@gitroom/nestjs-libraries/database/prisma/prisma.service';
 import { MediaService } from '@gitroom/nestjs-libraries/database/prisma/media/media.service';
 import { PostsService } from '@gitroom/nestjs-libraries/database/prisma/posts/posts.service';
@@ -132,7 +133,13 @@ export class CnsPlanesController {
 
   /** Piezas de los planes. estado: para-grabar | generando | lista | error. */
   @Get('/piezas')
-  async piezas(@GetOrgFromRequest() org: Organization, @Query('cliente') cliente?: string, @Query('estado') estado?: string) {
+  async piezas(
+    @GetOrgFromRequest() org: Organization,
+    @ClienteActivo() activo: string | null,
+    @Query('cliente') cliente?: string,
+    @Query('estado') estado?: string
+  ) {
+    cliente = cliente || activo || undefined;
     return this._prisma.cnsPieza.findMany({
       where: { orgId: org.id, ...(cliente ? { customerId: cliente } : {}), ...(estado ? { estado } : {}) },
       orderBy: { fecha: 'asc' },

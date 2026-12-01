@@ -18,6 +18,7 @@ import { ApiTags } from '@nestjs/swagger';
 import { Organization } from '@prisma/client';
 import OpenAI from 'openai';
 import { GetOrgFromRequest } from '@gitroom/nestjs-libraries/user/org.from.request';
+import { ClienteActivo } from '@gitroom/backend/api/routes/cns.cliente.activo';
 import { MediaService } from '@gitroom/nestjs-libraries/database/prisma/media/media.service';
 import { IntegrationService } from '@gitroom/nestjs-libraries/database/prisma/integrations/integration.service';
 import { PostsService } from '@gitroom/nestjs-libraries/database/prisma/posts/posts.service';
@@ -274,8 +275,10 @@ export class CnsAutomaticoController implements OnModuleInit {
 
   /** Cuentas (clientes) con sus redes, para elegir dónde dejar los borradores. */
   @Get('/cuentas')
-  async cuentas(@GetOrgFromRequest() org: Organization) {
-    const lista = (await this._integrationService.getIntegrationsList(org.id)).filter((i) => !i.disabled);
+  async cuentas(@GetOrgFromRequest() org: Organization, @ClienteActivo() activo: string | null) {
+    const lista = (await this._integrationService.getIntegrationsList(org.id)).filter(
+      (i) => !i.disabled && (!activo || i.customer?.id === activo)
+    );
     const grupos = new Map<string, { id: string; nombre: string; redes: any[] }>();
     for (const i of lista) {
       const id = i.customer?.id || 'sin-cliente';
@@ -313,7 +316,7 @@ export class CnsAutomaticoController implements OnModuleInit {
 
   /** Trabajos en curso, para revisar y con error (los terminados hace un momento, para avisar). */
   @Get('/trabajos')
-  async lista(@GetOrgFromRequest() org: Organization) {
+  async lista(@GetOrgFromRequest() org: Organization, @ClienteActivo() activo: string | null) {
     const filas = await this._prisma.cnsTrabajo.findMany({
       where: {
         orgId: org.id,
@@ -324,10 +327,14 @@ export class CnsAutomaticoController implements OnModuleInit {
         ],
       },
       orderBy: { updatedAt: 'desc' },
-      take: 30,
+      take: activo ? 100 : 30,
     });
-    return filas.map((f) => {
-      const t = trabajos.get(f.id) || this.desdeFila(f);
+    return filas
+      .map((f) => trabajos.get(f.id) || this.desdeFila(f))
+      // con un cliente elegido en el logo, solo sus trabajos
+      .filter((t) => !activo || t.opciones?.cliente === activo)
+      .slice(0, 30)
+      .map((t) => {
       const { cues: _c, texto: _x, ...liviano } = this.publico(t);
       return liviano;
     });

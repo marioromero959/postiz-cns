@@ -12,6 +12,7 @@ import {
 } from '@nestjs/common';
 import { PostsService } from '@gitroom/nestjs-libraries/database/prisma/posts/posts.service';
 import { GetOrgFromRequest } from '@gitroom/nestjs-libraries/user/org.from.request';
+import { ClienteActivo } from '@gitroom/backend/api/routes/cns.cliente.activo';
 import { Organization, User } from '@prisma/client';
 import { GetPostsDto } from '@gitroom/nestjs-libraries/dtos/posts/get.posts.dto';
 import { GetPostsListDto } from '@gitroom/nestjs-libraries/dtos/posts/get.posts.list.dto';
@@ -112,9 +113,10 @@ export class PostsController {
   @Get('/')
   async getPosts(
     @GetOrgFromRequest() org: Organization,
-    @Query() query: GetPostsDto
+    @Query() query: GetPostsDto,
+    @ClienteActivo() cliente: string | null
   ) {
-    return this._postsService.getPostsMinified(org.id, query);
+    return this._postsService.getPostsMinified(org.id, { ...query, customer: query.customer || cliente || '' });
   }
 
   @Get('/find-slot')
@@ -133,9 +135,10 @@ export class PostsController {
   @Get('/list')
   async getPostsList(
     @GetOrgFromRequest() org: Organization,
-    @Query() query: GetPostsListDto
+    @Query() query: GetPostsListDto,
+    @ClienteActivo() cliente: string | null
   ) {
-    return this._postsService.getPostsList(org.id, query);
+    return this._postsService.getPostsList(org.id, { ...query, customer: query.customer || cliente || undefined });
   }
 
   @Get('/old')
