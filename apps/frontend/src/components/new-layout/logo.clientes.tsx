@@ -36,7 +36,7 @@ const Imagen = ({ c }: { c?: ClienteLogo | null }) =>
 
 /**
  * CNS: logo del menú. Al tocarlo se elige un cliente y todo el panel
- * (redes, calendario, biblioteca, contenido) muestra solo lo de ese cliente.
+ * (redes, calendario, biblioteca, contenido, cerebro) muestra solo lo de ese cliente.
  */
 export const LogoClientes = () => {
   const fetch = useFetch();
