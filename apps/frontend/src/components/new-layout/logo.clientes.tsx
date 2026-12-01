@@ -124,7 +124,7 @@ export const LogoClientes = () => {
       )}
       {abierto &&
         createPortal(
-        <div ref={lista} style={{ top: pos.top, left: pos.left }} className="fixed z-[10000] w-[290px] max-h-[70vh] overflow-auto bg-newBgColorInner menu-shadow rounded-[12px] p-[8px] flex flex-col gap-[2px] border border-newTableBorder">
+        <div ref={lista} style={{ top: pos.top, left: pos.left }} className="fixed z-[10000] text-newTextColor w-[290px] max-h-[70vh] overflow-auto bg-newBgColorInner menu-shadow rounded-[12px] p-[8px] flex flex-col gap-[2px] border border-newTableBorder">
           <div className="text-[13px] font-[600] px-[10px] py-[6px] opacity-70">Ver el panel de</div>
           {opcion(null)}
           {clientes.map((c) => opcion(c))}
