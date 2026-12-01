@@ -114,7 +114,8 @@ export class LoadToolsService {
       )}
 `;
       },
-      model: openaiProvider(openAiChatModel('gpt-5.2')),
+      // CNS: Chat Completions (no Responses API): OpenRouter rompe el historial de herramientas con Responses
+      model: openaiProvider.chat(openAiChatModel('gpt-5.2')),
       tools,
       memory: new Memory({
         storage: pStore,
