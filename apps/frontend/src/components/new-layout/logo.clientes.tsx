@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import useSWR from 'swr';
 import { useFetch } from '@gitroom/helpers/utils/custom.fetch';
 import { clienteActivo, elegirClienteActivo } from '@gitroom/frontend/components/new-layout/cliente.activo';
@@ -42,6 +43,8 @@ export const LogoClientes = () => {
   const [abierto, setAbierto] = useState(false);
   const [activo, setActivo] = useState<string | null>(null);
   const caja = useRef<HTMLDivElement>(null);
+  const lista = useRef<HTMLDivElement>(null);
+  const [pos, setPos] = useState({ top: 0, left: 0 });
   const { data } = useSWR<ClienteLogo[]>('cns-clientes-logo', async () => (await fetch('/cns/clientes?todos=1')).json());
   const clientes = Array.isArray(data) ? data : [];
   const actual = activo ? clientes.find((c) => c.id === activo) : null;
@@ -57,7 +60,8 @@ export const LogoClientes = () => {
   useEffect(() => {
     if (!abierto) return;
     const cerrar = (e: MouseEvent) => {
-      if (caja.current && !caja.current.contains(e.target as Node)) setAbierto(false);
+      const t = e.target as Node;
+      if (!caja.current?.contains(t) && !lista.current?.contains(t)) setAbierto(false);
     };
     document.addEventListener('mousedown', cerrar);
     return () => document.removeEventListener('mousedown', cerrar);
@@ -97,7 +101,11 @@ export const LogoClientes = () => {
     <div className="relative mx-auto mt-[8px] flex flex-col items-center gap-[4px]" ref={caja}>
       <button
         type="button"
-        onClick={() => setAbierto(!abierto)}
+        onClick={() => {
+          const r = caja.current?.getBoundingClientRect();
+          if (r) setPos({ top: r.top, left: r.right + 10 });
+          setAbierto(!abierto);
+        }}
         className={`flex h-[56px] w-[56px] min-h-[56px] min-w-[56px] items-center justify-center rounded-[14px] bg-white shadow-[0_2px_10px_rgba(14,130,236,0.25)] overflow-hidden ${
           activo ? 'border-2 border-[#0E82EC]' : 'border border-[#0E82EC]/20'
         }`}
@@ -114,14 +122,16 @@ export const LogoClientes = () => {
           {actual.nombre}
         </span>
       )}
-      {abierto && (
-        <div className="absolute top-0 start-[64px] z-[600] w-[290px] max-h-[70vh] overflow-auto bg-newBgColorInner menu-shadow rounded-[12px] p-[8px] flex flex-col gap-[2px] border border-newTableBorder">
+      {abierto &&
+        createPortal(
+        <div ref={lista} style={{ top: pos.top, left: pos.left }} className="fixed z-[10000] w-[290px] max-h-[70vh] overflow-auto bg-newBgColorInner menu-shadow rounded-[12px] p-[8px] flex flex-col gap-[2px] border border-newTableBorder">
           <div className="text-[13px] font-[600] px-[10px] py-[6px] opacity-70">Ver el panel de</div>
           {opcion(null)}
           {clientes.map((c) => opcion(c))}
           {!clientes.length && <div className="text-[13px] px-[10px] py-[8px] opacity-60">Todavía no hay clientes.</div>}
-        </div>
-      )}
+        </div>,
+          document.body
+        )}
     </div>
   );
 };
