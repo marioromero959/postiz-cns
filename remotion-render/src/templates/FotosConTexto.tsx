@@ -23,6 +23,7 @@ import {
   useEntrada,
   useVertical,
 } from './brand';
+import { MusicaDeFondo } from './musica';
 
 export type FotosConTextoProps = {
   formato: Formato;
@@ -33,6 +34,8 @@ export type FotosConTextoProps = {
   web: string;
   acento: string;
   marca?: Marca;
+  musica?: string;
+  volumenMusica?: string;
 };
 
 const DUR_TITULO = 60;
@@ -131,6 +134,7 @@ export const FotosConTexto: React.FC<FotosConTextoProps> = (props) => {
   return (
     <AbsoluteFill style={{ background: color.fondo }}>
       <Fuentes marca={props.marca} />
+      <MusicaDeFondo eleccion={props.musica} volumen={props.volumenMusica} semilla={props.titulo || ''} />
       <Sequence durationInFrames={DUR_TITULO}>
         <Escena dur={DUR_TITULO}>
           <Titulo texto={props.titulo || ''} color={color} nombre={props.marca?.nombre} />

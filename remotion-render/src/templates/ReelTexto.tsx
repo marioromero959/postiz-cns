@@ -17,6 +17,7 @@ import {
   useEntrada,
   useVertical,
 } from './brand';
+import { MusicaDeFondo } from './musica';
 
 export type ReelTextoProps = {
   formato: Formato;
@@ -27,6 +28,8 @@ export type ReelTextoProps = {
   tema: string;
   acento: string;
   marca?: Marca;
+  musica?: string;
+  volumenMusica?: string;
 };
 
 const DUR_GANCHO = 75;
@@ -103,6 +106,7 @@ export const ReelTexto: React.FC<ReelTextoProps> = (props) => {
   return (
     <AbsoluteFill style={{ background: color.fondo }}>
       <Fuentes marca={props.marca} />
+      <MusicaDeFondo eleccion={props.musica} volumen={props.volumenMusica} semilla={props.gancho || ''} />
       {lista.map((e, i) => (
         <Sequence key={i} from={e.desde} durationInFrames={e.dur}>
           <Escena dur={e.dur} ultima={e.tipo === 'cierre'}>

@@ -2,3 +2,4 @@ node_modules
 build
 out
 player-dist
+public/musica

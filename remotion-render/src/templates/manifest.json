@@ -4,12 +4,80 @@
     "titulo": "Reel de texto (CNS)",
     "descripcion": "Gancho, frases que aparecen de a una y cierre con la web. Ideal para tips y mensajes cortos.",
     "campos": [
-      { "nombre": "gancho", "etiqueta": "Gancho (la primera frase, la que frena el scroll)", "tipo": "texto", "requerido": true, "ejemplo": "¿Seguís anotando los turnos en papel?" },
-      { "nombre": "frases", "etiqueta": "Frases (una por línea, hasta 6). Si lo dejás vacío y escribís una idea abajo, las escribe la IA", "tipo": "lineas", "maximo": 6, "ejemplo": "Se te pisan los horarios\nNadie avisa cuando cancela\nNo sabés cuánto facturaste" },
-      { "nombre": "cierre", "etiqueta": "Cierre (llamado a la acción)", "tipo": "texto", "defecto": "Escribinos y lo armamos" },
-      { "nombre": "web", "etiqueta": "Web o usuario que aparece al final", "tipo": "texto", "defecto": "codigonortesoluciones.com" },
-      { "nombre": "tema", "etiqueta": "Fondo", "tipo": "opcion", "opciones": ["claro", "oscuro"], "defecto": "claro" },
-      { "nombre": "acento", "etiqueta": "Color de acento", "tipo": "color", "defecto": "#0e82ec" }
+      {
+        "nombre": "gancho",
+        "etiqueta": "Gancho (la primera frase, la que frena el scroll)",
+        "tipo": "texto",
+        "requerido": true,
+        "ejemplo": "¿Seguís anotando los turnos en papel?"
+      },
+      {
+        "nombre": "frases",
+        "etiqueta": "Frases (una por línea, hasta 6). Si lo dejás vacío y escribís una idea abajo, las escribe la IA",
+        "tipo": "lineas",
+        "maximo": 6,
+        "ejemplo": "Se te pisan los horarios\nNadie avisa cuando cancela\nNo sabés cuánto facturaste"
+      },
+      {
+        "nombre": "cierre",
+        "etiqueta": "Cierre (llamado a la acción)",
+        "tipo": "texto",
+        "defecto": "Escribinos y lo armamos"
+      },
+      {
+        "nombre": "web",
+        "etiqueta": "Web o usuario que aparece al final",
+        "tipo": "texto",
+        "defecto": "codigonortesoluciones.com"
+      },
+      {
+        "nombre": "tema",
+        "etiqueta": "Fondo",
+        "tipo": "opcion",
+        "opciones": [
+          "claro",
+          "oscuro"
+        ],
+        "defecto": "claro"
+      },
+      {
+        "nombre": "acento",
+        "etiqueta": "Color de acento",
+        "tipo": "color",
+        "defecto": "#0e82ec"
+      },
+      {
+        "nombre": "musica",
+        "etiqueta": "Música de fondo (libre de derechos)",
+        "tipo": "opcion",
+        "opciones": [
+          "Automática",
+          "Sin música",
+          "Lounge nu jazz",
+          "Chill house (Aurec)",
+          "Chill house (Kulakovka)",
+          "Deep chill lounge",
+          "Lamp light",
+          "Chillhop",
+          "Chill R&B (con voz)",
+          "Chill R&B instrumental",
+          "Lounge chill",
+          "Lofi chill",
+          "Chill hop positivo"
+        ],
+        "defecto": "Automática"
+      },
+      {
+        "nombre": "volumenMusica",
+        "etiqueta": "Volumen de la música",
+        "tipo": "opcion",
+        "opciones": [
+          "Bajo",
+          "Medio",
+          "Alto"
+        ],
+        "defecto": "Medio"
+      }
     ]
   },
   {
@@ -17,12 +85,76 @@
     "titulo": "Fotos con texto (CNS)",
     "descripcion": "Tus fotos con movimiento suave y un texto en cada una. Para mostrar un producto, un local o un trabajo.",
     "campos": [
-      { "nombre": "titulo", "etiqueta": "Título de apertura", "tipo": "texto", "requerido": true, "ejemplo": "Así quedó el nuevo local" },
-      { "nombre": "fotos", "etiqueta": "Fotos (hasta 6)", "tipo": "imagenes", "maximo": 6, "requerido": true },
-      { "nombre": "textos", "etiqueta": "Texto de cada foto (una línea por foto, en el mismo orden)", "tipo": "lineas", "maximo": 6 },
-      { "nombre": "cierre", "etiqueta": "Cierre (llamado a la acción)", "tipo": "texto", "defecto": "Escribinos" },
-      { "nombre": "web", "etiqueta": "Web o usuario que aparece al final", "tipo": "texto", "defecto": "codigonortesoluciones.com" },
-      { "nombre": "acento", "etiqueta": "Color de acento", "tipo": "color", "defecto": "#0e82ec" }
+      {
+        "nombre": "titulo",
+        "etiqueta": "Título de apertura",
+        "tipo": "texto",
+        "requerido": true,
+        "ejemplo": "Así quedó el nuevo local"
+      },
+      {
+        "nombre": "fotos",
+        "etiqueta": "Fotos (hasta 6)",
+        "tipo": "imagenes",
+        "maximo": 6,
+        "requerido": true
+      },
+      {
+        "nombre": "textos",
+        "etiqueta": "Texto de cada foto (una línea por foto, en el mismo orden)",
+        "tipo": "lineas",
+        "maximo": 6
+      },
+      {
+        "nombre": "cierre",
+        "etiqueta": "Cierre (llamado a la acción)",
+        "tipo": "texto",
+        "defecto": "Escribinos"
+      },
+      {
+        "nombre": "web",
+        "etiqueta": "Web o usuario que aparece al final",
+        "tipo": "texto",
+        "defecto": "codigonortesoluciones.com"
+      },
+      {
+        "nombre": "acento",
+        "etiqueta": "Color de acento",
+        "tipo": "color",
+        "defecto": "#0e82ec"
+      },
+      {
+        "nombre": "musica",
+        "etiqueta": "Música de fondo (libre de derechos)",
+        "tipo": "opcion",
+        "opciones": [
+          "Automática",
+          "Sin música",
+          "Lounge nu jazz",
+          "Chill house (Aurec)",
+          "Chill house (Kulakovka)",
+          "Deep chill lounge",
+          "Lamp light",
+          "Chillhop",
+          "Chill R&B (con voz)",
+          "Chill R&B instrumental",
+          "Lounge chill",
+          "Lofi chill",
+          "Chill hop positivo"
+        ],
+        "defecto": "Automática"
+      },
+      {
+        "nombre": "volumenMusica",
+        "etiqueta": "Volumen de la música",
+        "tipo": "opcion",
+        "opciones": [
+          "Bajo",
+          "Medio",
+          "Alto"
+        ],
+        "defecto": "Medio"
+      }
     ]
   }
 ]
