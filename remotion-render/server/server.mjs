@@ -142,6 +142,33 @@ const servidor = http.createServer(async (req, res) => {
       return createReadStream(p).pipe(res);
     }
 
+    // Música de fondo para la vista previa del editor (con Range, para poder adelantar)
+    const pistaMusica = /^\/player\/static\/musica\/([a-z0-9-]+\.mp3)$/.exec(ruta);
+    if (req.method === 'GET' && pistaMusica) {
+      const p = join(aqui, '..', 'public', 'musica', pistaMusica[1]);
+      if (!existsSync(p)) return json(res, 404, { error: 'No existe' });
+      const total = statSync(p).size;
+      const rango = /^bytes=(\d*)-(\d*)$/.exec(req.headers.range || '');
+      if (rango && (rango[1] || rango[2])) {
+        const inicio = rango[1] ? Number(rango[1]) : Math.max(0, total - Number(rango[2]));
+        const fin = rango[1] && rango[2] ? Math.min(Number(rango[2]), total - 1) : total - 1;
+        if (inicio > fin || inicio >= total) {
+          res.writeHead(416, { 'Content-Range': `bytes */${total}` });
+          return res.end();
+        }
+        res.writeHead(206, {
+          'Content-Type': 'audio/mpeg',
+          'Content-Length': fin - inicio + 1,
+          'Content-Range': `bytes ${inicio}-${fin}/${total}`,
+          'Accept-Ranges': 'bytes',
+          'Cache-Control': 'public, max-age=3600',
+        });
+        return createReadStream(p, { start: inicio, end: fin }).pipe(res);
+      }
+      res.writeHead(200, { 'Content-Type': 'audio/mpeg', 'Content-Length': total, 'Accept-Ranges': 'bytes', 'Cache-Control': 'public, max-age=3600' });
+      return createReadStream(p).pipe(res);
+    }
+
     // Reproductor del editor de video (Postiz lo pide con la sesión del usuario y lo reenvía)
     const reproductor = /^\/player\/(index\.html|player\.js|static\/(bebas\.woff2|manrope\.woff2|cnslogo\.png))$/.exec(ruta);
     if (req.method === 'GET' && reproductor) {

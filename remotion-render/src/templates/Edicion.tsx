@@ -1,13 +1,16 @@
-import React from 'react';
+import React, { useMemo } from 'react';
 import {
   AbsoluteFill,
+  Audio,
+  interpolate,
   CalculateMetadataFunction,
   OffthreadVideo,
   Sequence,
   useCurrentFrame,
   useVideoConfig,
 } from 'remotion';
-import { Cierre, colores, CUERPO, Fuentes, FPS, Marca, TITULO, useEntrada } from './brand';
+import { Cierre, colores, CUERPO, Fuentes, FPS, Marca, recurso, TITULO, useEntrada } from './brand';
+import { pistaElegida } from './musica';
 
 /**
  * Edición de un video grabado (vertical): el video con los tramos cortados, subtítulos (palabra por palabra
@@ -33,6 +36,8 @@ export type EdicionProps = {
   gancho?: string;
   cierre?: { activo: boolean; texto: string; web: string };
   marca?: Marca;
+  /** Música de fondo: pista ('Automática', 'Sin música' o el nombre) y volumen 0-100. Baja sola cuando alguien habla. */
+  musica?: { pista: string; volumen: number };
   // solo en el reproductor del editor: tocar un subtítulo para corregirlo
   alTocarSubtitulo?: (i: number) => void;
 };
@@ -221,6 +226,58 @@ const Gancho: React.FC<{ texto: string; p: EdicionProps }> = ({ texto, p }) => {
   );
 };
 
+/** Música de fondo del video editado: suena más fuerte sin voz y baja sola mientras alguien habla. */
+const MusicaEdicion: React.FC<{ p: EdicionProps }> = ({ p }) => {
+  const { durationInFrames: n, fps } = useVideoConfig();
+  const pista = pistaElegida(p.musica?.pista, p.video);
+  const vol = Math.max(0, Math.min(100, Number(p.musica?.volumen ?? 40))) / 100;
+  // Para cada frame del video final: cuánta voz hay (0 a 1), suavizado para que baje y suba sin saltos
+  const voz = useMemo(() => {
+    const crudo = new Float32Array(n + 1);
+    const tramos = tramosEdicion(p);
+    for (const c of p.cues || []) {
+      if (!c.texto.trim()) continue;
+      const a = c.inicio - 0.15;
+      const b = c.fin + 0.3;
+      for (const t of tramos) {
+        const desde = Math.max(a, t.a);
+        const hasta = Math.min(b, t.b);
+        if (hasta <= desde) continue;
+        const f0 = t.desde + Math.floor((desde - t.a) * fps);
+        const f1 = Math.min(n, t.desde + Math.ceil((hasta - t.a) * fps));
+        for (let f = Math.max(0, f0); f < f1; f++) crudo[f] = 1;
+      }
+    }
+    const w = Math.round(fps * 0.25);
+    const acum = new Float64Array(n + 2);
+    for (let f = 0; f <= n; f++) acum[f + 1] = acum[f] + crudo[f];
+    const suave = new Float32Array(n + 1);
+    for (let f = 0; f <= n; f++) {
+      const i0 = Math.max(0, f - w);
+      const i1 = Math.min(n, f + w);
+      suave[f] = (acum[i1 + 1] - acum[i0]) / (i1 - i0 + 1);
+    }
+    return suave;
+  }, [p.cues, p.cortes, p.duracionBase, n, fps]);
+  if (!pista || vol <= 0) return null;
+  const libre = vol * 0.6;
+  const conVoz = libre * 0.22;
+  return (
+    <Audio
+      src={recurso('musica/' + pista.archivo)}
+      loop
+      volume={(f) => {
+        const borde = interpolate(f, [0, fps * 0.8, n - fps * 1.2, n], [0, 1, 1, 0], {
+          extrapolateLeft: 'clamp',
+          extrapolateRight: 'clamp',
+        });
+        const v = voz[Math.max(0, Math.min(n, f))] || 0;
+        return borde * (libre + (conVoz - libre) * v);
+      }}
+    />
+  );
+};
+
 export const Edicion: React.FC<EdicionProps> = (p) => {
   const frame = useCurrentFrame();
   const tramos = tramosEdicion(p);
@@ -239,6 +296,7 @@ export const Edicion: React.FC<EdicionProps> = (p) => {
           />
         </Sequence>
       ))}
+      <MusicaEdicion p={p} />
       {p.subtitulos && base !== null && <Subtitulo p={p} base={base} />}
       {p.gancho?.trim() && (
         <Sequence from={0} durationInFrames={Math.min(cuerpo, Math.round(GANCHO_SEG * FPS))}>
@@ -291,6 +349,10 @@ export const limpiarEdicion = (x: any): EdicionProps => {
     karaoke: !!x?.karaoke,
     resaltado: color(x?.resaltado) || undefined,
     gancho: txt(x?.gancho, 90),
+    musica: {
+      pista: txt(x?.musica?.pista, 60) || 'Automática',
+      volumen: Math.max(0, Math.min(100, x?.musica?.volumen === undefined ? 40 : num(x.musica.volumen))),
+    },
     cierre: x?.cierre ? { activo: !!x.cierre.activo, texto: txt(x.cierre.texto, 80), web: txt(x.cierre.web, 80) } : undefined,
     marca: x?.marca
       ? {

@@ -45,6 +45,9 @@ interface VideoMarca {
   colorTexto: string;
   /** '' = el color de acento de la marca */
   resaltado: string;
+  /** 'Automática', 'Sin música' o el nombre de la pista */
+  musica: string;
+  musicaVolumen: number;
 }
 const videoDeMarca = (m?: Marca | null): VideoMarca => {
   let v: any = {};
@@ -63,6 +66,8 @@ const videoDeMarca = (m?: Marca | null): VideoMarca => {
     subtitulos: v.subtitulos !== false,
     colorTexto: v.colorTexto || '',
     resaltado: v.resaltado || '',
+    musica: v.musica || 'Automática',
+    musicaVolumen: v.musicaVolumen ?? 40,
   };
 };
 
@@ -519,6 +524,16 @@ const KitMarca: FC<{
             onChange={(e) => cambiarVideo({ cierreTexto: e.target.value })}
           />
         )}
+        <ControlMusica
+          pista={video.musica}
+          volumen={video.musicaVolumen}
+          onCambio={(c) =>
+            cambiarVideo({
+              ...(c.pista !== undefined ? { musica: c.pista } : {}),
+              ...(c.volumen !== undefined ? { musicaVolumen: c.volumen } : {}),
+            })
+          }
+        />
       </div>
       <label className="flex flex-col gap-[6px]">
         <span className="text-[14px]">Web o usuario (aparece al final de los videos)</span>
@@ -830,6 +845,57 @@ const palabrasDeCue = (c: Subtitulo) => {
   });
 };
 
+/** Pistas libres de derechos que hay en remotion-render (mismos nombres que remotion-render/src/templates/musica.tsx). */
+const PISTAS_MUSICA = [
+  'Lounge nu jazz',
+  'Chill house (Aurec)',
+  'Chill house (Kulakovka)',
+  'Deep chill lounge',
+  'Lamp light',
+  'Chillhop',
+  'Chill R&B (con voz)',
+  'Chill R&B instrumental',
+  'Lounge chill',
+  'Lofi chill',
+  'Chill hop positivo',
+];
+
+/** Música de fondo: sale sola (Automática) y baja cuando alguien habla; se puede elegir otra, apagarla o cambiar el volumen. */
+const ControlMusica: FC<{ pista: string; volumen: number; onCambio: (c: { pista?: string; volumen?: number }) => void }> = ({
+  pista,
+  volumen,
+  onCambio,
+}) => (
+  <div className="flex flex-col gap-[6px]">
+    <span className="text-[14px]">Música de fondo (libre de derechos)</span>
+    <select className={`${campo} !w-[260px]`} value={pista || 'Automática'} onChange={(e) => onCambio({ pista: e.target.value })}>
+      <option value="Automática">Automática (elige una para el video)</option>
+      <option value="Sin música">Sin música</option>
+      {PISTAS_MUSICA.map((p) => (
+        <option key={p} value={p}>
+          {p}
+        </option>
+      ))}
+    </select>
+    {pista !== 'Sin música' && (
+      <label className="flex items-center gap-[10px] text-[13px]">
+        Volumen
+        <input
+          type="range"
+          min={0}
+          max={100}
+          step={5}
+          value={volumen}
+          onChange={(e) => onCambio({ volumen: Number(e.target.value) })}
+          className="w-[180px] accent-[#0E82EC]"
+        />
+        <span className="tabular-nums w-[40px]">{volumen}%</span>
+      </label>
+    )}
+    <span className="text-[12px] opacity-60">Baja sola mientras alguien habla y vuelve a subir en las pausas.</span>
+  </div>
+);
+
 interface EdicionEd {
   subtitulos: boolean;
   estilo: string;
@@ -839,6 +905,7 @@ interface EdicionEd {
   resaltado: string;
   gancho: string;
   cierre: { activo: boolean; texto: string; web: string };
+  musica: { pista: string; volumen: number };
 }
 
 const Interruptor: FC<{ activo: boolean; onCambio: (v: boolean) => void; texto: string }> = ({ activo, onCambio, texto }) => (
@@ -895,6 +962,10 @@ const EditorSubtitulos: FC<{
       texto: trabajo.edicion?.cierre?.texto ?? 'Escribinos',
       web: trabajo.edicion?.cierre?.web ?? marca?.web ?? '',
     },
+    musica: {
+      pista: trabajo.edicion?.musica?.pista || 'Automática',
+      volumen: trabajo.edicion?.musica?.volumen ?? 40,
+    },
   });
   const [publicar, setPublicar] = useState(trabajo.tipo === 'automatico' || !!trabajo.opciones?.cuenta);
   const [cuenta, setCuenta] = useState(
@@ -945,6 +1016,7 @@ const EditorSubtitulos: FC<{
       resaltado: edicion.resaltado || undefined,
       gancho: edicion.gancho,
       cierre: edicion.cierre,
+      musica: edicion.musica,
       marca: marca
         ? {
             colorFondo: marca.colorFondo,
@@ -1455,6 +1527,11 @@ const EditorSubtitulos: FC<{
                   />
                 </div>
               )}
+              <ControlMusica
+                pista={edicion.musica.pista}
+                volumen={edicion.musica.volumen}
+                onCambio={(c) => cambiarEdicion({ musica: { ...edicion.musica, ...c } })}
+              />
               {!marca && (
                 <div className="text-[12px] opacity-60">
                   Este video no tiene cliente: usa los colores y el logo de CNS. Asignale un cliente en «Datos» para usar su

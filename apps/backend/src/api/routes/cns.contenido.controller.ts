@@ -154,6 +154,8 @@ export class CnsContenidoController {
         subtitulos?: boolean;
         colorTexto?: string;
         resaltado?: string;
+        musica?: string;
+        musicaVolumen?: number;
       };
     }
   ) {
@@ -171,6 +173,8 @@ export class CnsContenidoController {
         subtitulos: v.subtitulos !== false,
         colorTexto: /^#[0-9a-fA-F]{6}$/.test(String(v.colorTexto || '')) ? v.colorTexto : '',
         resaltado: /^#[0-9a-fA-F]{6}$/.test(String(v.resaltado || '')) ? v.resaltado : '',
+        musica: String(v.musica || 'Automática').slice(0, 60),
+        musicaVolumen: Math.max(0, Math.min(100, Math.round(Number(v.musicaVolumen ?? 40) || 0))),
       });
     }
     for (const k of ['colorFondo', 'colorTexto', 'colorAcento'] as const) {

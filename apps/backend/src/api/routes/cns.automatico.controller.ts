@@ -75,6 +75,8 @@ interface Edicion {
   resaltado: string;
   gancho: string;
   cierre: { activo: boolean; texto: string; web: string };
+  /** Música de fondo: 'Automática', 'Sin música' o el nombre de la pista; volumen 0-100 (baja sola con la voz) */
+  musica: { pista: string; volumen: number };
 }
 
 interface Opciones {
@@ -173,6 +175,10 @@ const limpiarEdicion = (e: any, previa?: Edicion): Edicion => ({
     activo: e?.cierre?.activo ?? previa?.cierre?.activo ?? true,
     texto: String(e?.cierre?.texto ?? previa?.cierre?.texto ?? 'Escribinos').slice(0, 80),
     web: String(e?.cierre?.web ?? previa?.cierre?.web ?? '').slice(0, 80),
+  },
+  musica: {
+    pista: String(e?.musica?.pista ?? previa?.musica?.pista ?? 'Automática').slice(0, 60) || 'Automática',
+    volumen: Math.max(0, Math.min(100, Math.round(num(e?.musica?.volumen ?? previa?.musica?.volumen ?? 40)))),
   },
 });
 
@@ -524,6 +530,28 @@ export class CnsAutomaticoController implements OnModuleInit {
     return this.reenviarReproductor(archivo, res);
   }
 
+  /** Pistas de música para la vista previa (se reenvía el Range para poder adelantar). */
+  @Get('/player/static/musica/:archivo')
+  async reproductorMusica(@Param('archivo') archivo: string, @Req() req: Request, @Res() res: Response) {
+    if (!/^[a-z0-9-]+\.mp3$/.test(archivo)) {
+      throw new NotFoundException();
+    }
+    const base = (process.env.REMOTION_RENDER_URL || '').replace(/\/$/, '');
+    const rango = req.headers.range;
+    const r = await fetch(`${base}/player/static/musica/${archivo}`, { headers: rango ? { range: String(rango) } : {} });
+    if (!r.ok) {
+      res.status(r.status === 416 ? 416 : 404).end();
+      return;
+    }
+    res.status(r.status);
+    for (const h of ['content-type', 'content-length', 'content-range', 'accept-ranges']) {
+      const v = r.headers.get(h);
+      if (v) res.setHeader(h, v);
+    }
+    res.setHeader('Cache-Control', 'private, max-age=3600');
+    res.send(Buffer.from(await r.arrayBuffer()));
+  }
+
   @Get('/player/static/:archivo')
   async reproductorEstatico(@Param('archivo') archivo: string, @Res() res: Response) {
     return this.reenviarReproductor(`static/${archivo}`, res);
@@ -588,6 +616,7 @@ export class CnsAutomaticoController implements OnModuleInit {
       resaltado: v.resaltado || '',
       gancho: '',
       cierre: { activo: v.cierre ?? true, texto: v.cierreTexto || 'Escribinos', web: marca?.m?.web || '' },
+      musica: { pista: v.musica || 'Automática', volumen: v.musicaVolumen ?? 40 },
     });
   }
 
@@ -617,6 +646,7 @@ export class CnsAutomaticoController implements OnModuleInit {
       resaltado: edicion.resaltado || undefined,
       gancho: edicion.gancho,
       cierre: edicion.cierre,
+      musica: edicion.musica,
       marca: marca
         ? {
             colorFondo: marca.m?.colorFondo,
