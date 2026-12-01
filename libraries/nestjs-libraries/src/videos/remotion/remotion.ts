@@ -1,4 +1,5 @@
 import { IsObject, IsOptional, IsString } from 'class-validator';
+import { estadoTolerante } from '@gitroom/nestjs-libraries/videos/reintentos';
 import { JSONSchema } from 'class-validator-jsonschema';
 import { OpenaiService } from '@gitroom/nestjs-libraries/openai/openai.service';
 import {
@@ -149,14 +150,15 @@ export class Remotion extends VideoAbstract<RemotionParams> {
     }
 
     // Hasta 20 minutos (el VPS tiene 2 CPU: un reel de 15 s tarda 1 a 3 minutos)
+    const fallos = { n: 0 };
     for (let intento = 0; intento < 240; intento++) {
       await timer(5000);
-      const estado = await (
-        await fetch(`${BASE()}/render/${id}`, {
-          headers: HEADERS(),
-          signal: AbortSignal.timeout(15000),
-        })
-      ).json();
+      const estado = await estadoTolerante(
+        () => fetch(`${BASE()}/render/${id}`, { headers: HEADERS(), signal: AbortSignal.timeout(15000) }),
+        fallos,
+        12
+      );
+      if (!estado) continue;
       if (estado?.estado === 'listo') {
         // Postiz guarda el video desde la URL que devolvemos, pero solo acepta URLs https públicas:
         // como el servicio es interno, lo devolvemos como data URL.

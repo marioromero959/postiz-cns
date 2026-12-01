@@ -1,4 +1,5 @@
 import { timer } from '@gitroom/helpers/utils/timer';
+import { conReintentos, estadoTolerante } from '@gitroom/nestjs-libraries/videos/reintentos';
 
 // CNS: cliente del servicio interno remotion-render (para generar videos desde los planes de contenido).
 const BASE = () => (process.env.REMOTION_RENDER_URL || '').replace(/\/$/, '');
@@ -25,24 +26,29 @@ export async function renderRemotion(
   onProgreso?: (progreso: number) => void,
   maxMinutos = 16
 ): Promise<string> {
-  const inicio = await fetch(`${BASE()}/render`, {
-    method: 'POST',
-    headers: HEADERS(),
-    body: JSON.stringify({ template, formato, props }),
-    signal: AbortSignal.timeout(30000),
-  });
+  const inicio = await conReintentos(() =>
+    fetch(`${BASE()}/render`, {
+      method: 'POST',
+      headers: HEADERS(),
+      body: JSON.stringify({ template, formato, props }),
+      signal: AbortSignal.timeout(30000),
+    })
+  );
   const { id, error } = await inicio.json().catch(() => ({} as any));
   if (!inicio.ok || !id) {
     throw new Error(error || `remotion-render ${inicio.status}`);
   }
+  const fallos = { n: 0 };
   for (let intento = 0; intento < maxMinutos * 15; intento++) {
     await timer(4000);
-    const estado = await (
-      await fetch(`${BASE()}/render/${id}`, { headers: HEADERS(), signal: AbortSignal.timeout(15000) })
-    ).json();
+    const estado = await estadoTolerante(
+      () => fetch(`${BASE()}/render/${id}`, { headers: HEADERS(), signal: AbortSignal.timeout(15000) }),
+      fallos
+    );
+    if (!estado) continue;
     if (onProgreso && typeof estado?.progreso === 'number') onProgreso(estado.progreso);
     if (estado?.estado === 'listo') {
-      const video = await fetch(`${BASE()}/files/${id}.mp4`, { signal: AbortSignal.timeout(600000) });
+      const video = await conReintentos(() => fetch(`${BASE()}/files/${id}.mp4`, { signal: AbortSignal.timeout(600000) }));
       if (!video.ok) throw new Error(`No se pudo descargar el video (${video.status})`);
       return `data:video/mp4;base64,${Buffer.from(await video.arrayBuffer()).toString('base64')}`;
     }

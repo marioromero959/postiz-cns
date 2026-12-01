@@ -1,4 +1,5 @@
 import { timer } from '@gitroom/helpers/utils/timer';
+import { conReintentos, estadoTolerante } from '@gitroom/nestjs-libraries/videos/reintentos';
 
 // CNS: cliente del servicio interno video-tools (VideoCaptioner + AutoClip), en la red de Docker de Postiz.
 const BASE = () => (process.env.VIDEO_TOOLS_URL || '').replace(/\/$/, '');
@@ -66,34 +67,39 @@ async function ejecutar(
   options: Record<string, any>,
   onEtapa?: (etapa: string, progreso: number) => void
 ): Promise<ResultadoTrabajo> {
-  const inicio = await fetch(`${BASE()}/jobs`, {
-    method: 'POST',
-    headers: HEADERS(),
-    body: JSON.stringify({ tool, source: source ? urlInterna(source) : '', options }),
-    signal: AbortSignal.timeout(30000),
-  });
+  const inicio = await conReintentos(() =>
+    fetch(`${BASE()}/jobs`, {
+      method: 'POST',
+      headers: HEADERS(),
+      body: JSON.stringify({ tool, source: source ? urlInterna(source) : '', options }),
+      signal: AbortSignal.timeout(30000),
+    })
+  );
   const { id, error } = await inicio.json().catch(() => ({} as any));
   if (!inicio.ok || !id) {
     throw new Error(error || `video-tools ${inicio.status}`);
   }
 
+  const fallos = { n: 0 };
   for (let intento = 0; intento < 2160; intento++) {
     await timer(3000);
-    const estado = await (
-      await fetch(`${BASE()}/jobs/${id}`, {
-        headers: HEADERS(),
-        signal: AbortSignal.timeout(15000),
-      })
-    ).json();
+    const estado = await estadoTolerante(
+      () => fetch(`${BASE()}/jobs/${id}`, { headers: HEADERS(), signal: AbortSignal.timeout(15000) }),
+      fallos,
+      20
+    );
+    if (!estado) continue;
     if (onEtapa && estado?.etapa) {
       onEtapa(estado.etapa, estado.progreso || 0);
     }
     if (estado?.estado === 'listo') {
       const videos: string[] = [];
       for (const nombre of estado.archivos || []) {
-        const r = await fetch(`${BASE()}/files/${id}/${nombre}`, {
-          signal: AbortSignal.timeout(300000),
-        });
+        const r = await conReintentos(() =>
+          fetch(`${BASE()}/files/${id}/${nombre}`, {
+            signal: AbortSignal.timeout(300000),
+          })
+        );
         if (!r.ok) {
           throw new Error(`No se pudo descargar ${nombre} (${r.status})`);
         }

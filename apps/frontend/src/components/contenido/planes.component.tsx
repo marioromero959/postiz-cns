@@ -59,6 +59,8 @@ const ESTADOS: Record<string, [string, string]> = {
 const fechaLarga = (d: string) =>
   new Date(d).toLocaleString('es-AR', { weekday: 'short', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
 
+const CLAVE_PLAN = 'cns-plan-en-curso';
+
 /** Generar un plan. */
 export const GenerarPlan: FC<{ onListo: () => void }> = ({ onListo }) => {
   const fetch = useFetch();
@@ -82,10 +84,29 @@ export const GenerarPlan: FC<{ onListo: () => void }> = ({ onListo }) => {
   }, [listaClientes.length]);
   useEffect(() => setRedes(redesCliente.map((r) => r.id)), [cliente, redesCliente.length]);
 
+  // CNS: el plan sigue generándose en el servidor aunque se salga de la pantalla; se recuerda para retomarlo al volver
+  useEffect(() => {
+    try {
+      const id = localStorage.getItem(CLAVE_PLAN);
+      if (id) setPlan((p) => p || { id, estado: 'procesando', etapa: 'retomando', progreso: 1 });
+    } catch {}
+  }, []);
+  useEffect(() => {
+    try {
+      if (plan?.id && plan.estado !== 'listo' && plan.estado !== 'error') localStorage.setItem(CLAVE_PLAN, plan.id);
+      else localStorage.removeItem(CLAVE_PLAN);
+    } catch {}
+  }, [plan?.id, plan?.estado]);
+
   useEffect(() => {
     if (!plan?.id || plan.estado === 'listo' || plan.estado === 'error') return;
     const t = setInterval(async () => {
       const r = await fetch(`/cns/planes/${plan.id}`);
+      if (r.status === 404) {
+        // el servidor se reinició y el plan se perdió
+        setPlan({ id: plan.id, estado: 'error', error: 'Se interrumpió (se reinició el servidor). Generalo de nuevo.' });
+        return;
+      }
       if (!r.ok) return;
       const s = await r.json();
       setPlan({ id: plan.id, ...s });
