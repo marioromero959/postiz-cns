@@ -105,6 +105,7 @@ export const GenerarPlan: FC<{ onListo: () => void }> = ({ onListo }) => {
   const [duracion, setDuracion] = useState(0);
   const [indicaciones, setIndicaciones] = useState('');
   const [elegidas, setElegidas] = useState<string[]>([]);
+  const [tipos, setTipos] = useState<string[]>(['reels']);
   const { data: biblioteca } = useSWR<{ id: string; path: string; name: string; alt?: string | null; originalName?: string | null }[]>(
     cliente ? `plan-imagenes-${cliente}` : null,
     async () => {
@@ -164,7 +165,7 @@ export const GenerarPlan: FC<{ onListo: () => void }> = ({ onListo }) => {
   const empezar = async () => {
     const r = await fetch('/cns/planes', {
       method: 'POST',
-      body: JSON.stringify({ cliente, redes, desde, semanas, porSemana, generarVideos: videos, duracion, indicaciones, imagenes: elegidas }),
+      body: JSON.stringify({ cliente, redes, desde, semanas, porSemana, generarVideos: videos, duracion, indicaciones, imagenes: elegidas, tipos }),
     });
     const j = await r.json().catch(() => ({}));
     if (!r.ok || !j?.id) {
@@ -220,6 +221,38 @@ export const GenerarPlan: FC<{ onListo: () => void }> = ({ onListo }) => {
             ))}
           </select>
         </label>
+      </div>
+      <div className="flex flex-col gap-[6px]">
+        <span className="text-[14px]">¿Qué querés generar?</span>
+        <div className="flex flex-wrap gap-[8px]">
+          {[
+            { id: 'reels', nombre: 'Reels', ayuda: 'videos de 15 a 60 s' },
+            { id: 'carruseles', nombre: 'Carruseles', ayuda: 'varias imágenes para deslizar' },
+            { id: 'historias', nombre: 'Historias', ayuda: 'videos cortos de ~10 s (Instagram y Facebook)' },
+          ].map((t) => (
+            <label
+              key={t.id}
+              title={t.ayuda}
+              className={`flex items-center gap-[6px] px-[12px] h-[34px] rounded-full border text-[13px] cursor-pointer ${
+                tipos.includes(t.id) ? 'border-[#0E82EC] bg-[#0E82EC]/10' : 'border-newTableBorder'
+              }`}
+            >
+              <input
+                type="checkbox"
+                checked={tipos.includes(t.id)}
+                disabled={!!enCurso}
+                onChange={(e) => {
+                  const nuevos = e.target.checked ? [...tipos, t.id] : tipos.filter((x) => x !== t.id);
+                  if (nuevos.length) setTipos(nuevos);
+                }}
+              />
+              {t.nombre}
+            </label>
+          ))}
+        </div>
+        <span className="text-[12px] opacity-70">
+          {tipos.length > 1 ? 'Las piezas del plan se reparten entre los tipos elegidos.' : 'Todas las piezas del plan van a ser de este tipo.'}
+        </span>
       </div>
       <div className="flex flex-col gap-[8px]">
         <div className="flex items-center justify-between gap-[10px] flex-wrap">
@@ -470,7 +503,7 @@ export const ListaPiezas: FC<{ soloGrabar?: boolean; version: number }> = ({ sol
             {abiertaEsta && (
               <div className="grid grid-cols-1 lg:grid-cols-2 gap-[12px]">
                 <div className="flex flex-col gap-[4px]">
-                  <span className="text-[12px] font-[700] opacity-70">{p.formato === 'grabar' ? 'GUION PARA GRABAR' : p.formato === 'remotion-carrusel' ? 'TEXTO DEL CARRUSEL' : 'TEXTO DEL VIDEO'}</span>
+                  <span className="text-[12px] font-[700] opacity-70">{p.formato === 'grabar' ? 'GUION PARA GRABAR' : p.formato === 'remotion-carrusel' ? 'TEXTO DEL CARRUSEL' : p.formato === 'remotion-historia' ? 'TEXTO DE LA HISTORIA' : 'TEXTO DEL VIDEO'}</span>
                   <div className="text-[13px] whitespace-pre-wrap p-[10px] rounded-[8px] bg-newBgColorInner max-h-[320px] overflow-y-auto">{p.guion}</div>
                 </div>
                 <div className="flex flex-col gap-[4px]">

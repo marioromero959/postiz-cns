@@ -37,6 +37,17 @@ import {
 const MODELO = () => process.env.CNS_CONTENIDO_MODEL || 'openai/gpt-4.1';
 const ZONA = '-03:00';
 
+/** Qué se genera en un plan: reels, carruseles o historias (se puede elegir más de uno). */
+type Tipo = 'reels' | 'carruseles' | 'historias';
+const TIPOS: Tipo[] = ['reels', 'carruseles', 'historias'];
+const FORMATOS_DE: Record<Tipo, string[]> = {
+  reels: ['remotion-texto', 'remotion-fotos', 'grabar'],
+  carruseles: ['remotion-carrusel'],
+  historias: ['remotion-historia'],
+};
+/** Redes donde una historia se publica como historia (el resto la recibe como video común). */
+const REDES_CON_HISTORIA = ['instagram', 'instagram-standalone', 'facebook'];
+
 interface Plan {
   org: string;
   estado: 'procesando' | 'listo' | 'error';
@@ -55,7 +66,7 @@ interface PiezaIA {
   hora?: string;
   titulo: string;
   objetivo?: string;
-  formato: 'remotion-texto' | 'remotion-fotos' | 'remotion-carrusel' | 'grabar';
+  formato: 'remotion-texto' | 'remotion-fotos' | 'remotion-carrusel' | 'remotion-historia' | 'grabar';
   gancho: string;
   frases?: string[];
   fotos?: number[];
@@ -98,6 +109,8 @@ export class CnsPlanesController {
       duracion?: number;
       /** ids de las imágenes de la biblioteca del cliente que se usan en los videos (vacío: las últimas del cliente) */
       imagenes?: string[];
+      /** qué generar: reels, carruseles y/o historias (por defecto, reels) */
+      tipos?: string[];
     }
   ) {
     const cliente = await this._prisma.customer.findFirst({
@@ -128,6 +141,10 @@ export class CnsPlanesController {
       generarVideos: body.generarVideos !== false && remotionDisponible(),
       duracion: [15, 20, 30, 45, 60].includes(Number(body.duracion)) ? Number(body.duracion) : 0,
       imagenes: (Array.isArray(body.imagenes) ? body.imagenes : []).map(String).slice(0, 30),
+      tipos: (() => {
+        const t = TIPOS.filter((x) => (Array.isArray(body.tipos) ? body.tipos : []).includes(x));
+        return t.length ? t : (['reels'] as Tipo[]);
+      })(),
     }).catch((e) => {
       p.estado = 'error';
       p.error = String(e?.message || e).slice(0, 500);
@@ -223,7 +240,7 @@ export class CnsPlanesController {
     planId: string,
     cliente: { id: string; name: string },
     redes: any[],
-    op: { desde: string; semanas: number; porSemana: number; indicaciones: string; generarVideos: boolean; duracion: number; imagenes: string[] }
+    op: { desde: string; semanas: number; porSemana: number; indicaciones: string; generarVideos: boolean; duracion: number; imagenes: string[]; tipos: Tipo[] }
   ) {
     const marca = await this._prisma.cnsMarca.findUnique({ where: { customerId: cliente.id } });
     const ctx = await this.contexto(org, cliente.id, op.imagenes);
@@ -280,6 +297,10 @@ export class CnsPlanesController {
             (op.indicaciones ? `## Indicaciones de este plan\n${op.indicaciones}\n\n` : '') +
             `Armá ${total} piezas entre ${op.desde} y ${hasta} (${op.porSemana} por semana, repartidas en días distintos, en horarios buenos para esas redes).` +
             (op.generarVideos ? '' : ' Esta vez NO se generan videos: todas las piezas tienen que ser "grabar".') +
+            ` TIPOS DE CONTENIDO DE ESTE PLAN (obligatorio): ${op.tipos.map((t) => t.toUpperCase()).join(', ')}. Usá ÚNICAMENTE estos formatos: ${op.tipos.flatMap((t) => FORMATOS_DE[t]).map((f) => '"' + f + '"').join(', ')}${op.tipos.length > 1 ? '; repartí las piezas en partes parecidas entre los tipos' : ''}.` +
+            (op.tipos.includes('historias')
+              ? ' "remotion-historia" = una historia vertical de unos 10 segundos para Instagram o Facebook: "gancho" + 1 o 2 "frases" muy cortas (máximo 6 palabras) + "cierre"; sirve para avisos, promos del día, preguntas, recordatorios y novedades. No lleva fotos ni páginas.'
+              : '') +
             (op.generarVideos && op.duracion ? ` Los videos de Remotion tienen que durar unos ${op.duracion} segundos: ajustá la cantidad de frases y fotos a ese largo.` : ''),
         },
       ],
@@ -309,6 +330,8 @@ export class CnsPlanesController {
       const fecha = new Date(`${pz.fecha}T${/^\d{2}:\d{2}$/.test(pz.hora || '') ? pz.hora : '19:00'}:00${ZONA}`);
       const fechaOk = isNaN(fecha.getTime()) ? new Date(Date.now() + (i + 1) * 86400000) : fecha;
       let formato = pz.formato;
+      const permitidos = op.tipos.flatMap((t) => FORMATOS_DE[t]);
+      if (!permitidos.includes(formato)) formato = permitidos[0] as PiezaIA['formato'];
       const hayStock = pixabayActivo() && !!pz.busqueda?.trim();
       if (formato === 'remotion-fotos' && !hayStock && (ctx.imagenes.length < 2 || !(pz.fotos || []).length)) formato = 'remotion-texto';
       if (formato === 'remotion-carrusel' && (pz.paginas || []).length < 2) formato = 'remotion-texto';
@@ -381,7 +404,7 @@ export class CnsPlanesController {
           // varios clips: uno por cada búsqueda (si la IA no dio varias, se usa la principal)
           const terminos = [...new Set([...(pz.busquedas || []), pz.busqueda || ''].map((x) => String(x || '').trim()).filter(Boolean))].slice(0, 4);
           const clips: { url: string; seg?: number }[] = [];
-          if (formato === 'remotion-texto' && hayStock) {
+          if ((formato === 'remotion-texto' || formato === 'remotion-historia') && hayStock) {
             for (const t of terminos) {
               const c = (await traerDePixabay('video', 1, t))[0];
               if (c) clips.push(c);
@@ -418,8 +441,9 @@ export class CnsPlanesController {
                 }, avance)
               : await renderRemotion('reel-texto', 'horizontal', {
                   ...comunes,
+                  ...(formato === 'remotion-historia' ? { duracion: '10' } : {}),
                   gancho: pz.gancho,
-                  frases: (pz.frases || []).join('\n'),
+                  frases: (pz.frases || []).slice(0, formato === 'remotion-historia' ? 2 : undefined).join('\n'),
                   tema: 'oscuro',
                   fondos: clips.map((c) => ({ url: c.url })),
                 }, avance);
@@ -456,7 +480,10 @@ export class CnsPlanesController {
               {
                 integration: red,
                 group: grupo,
-                settings: { __type: red.providerIdentifier } as any,
+                settings: {
+                  __type: red.providerIdentifier,
+                  ...(formato === 'remotion-historia' && REDES_CON_HISTORIA.includes(red.providerIdentifier) ? { post_type: 'story' } : {}),
+                } as any,
                 value: [
                   {
                     content: pz.leyenda || pz.titulo,
