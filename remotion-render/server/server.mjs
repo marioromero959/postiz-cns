@@ -320,6 +320,13 @@ const servidor = http.createServer(async (req, res) => {
       } catch (e) {
         return json(res, 400, { error: e.message });
       }
+      // videos de fondo por escena (los pasa Postiz; solo enlaces http/https, hasta 8)
+      if (Array.isArray(body.props?.fondos) && plantilla.id === 'reel-texto') {
+        inputProps.fondos = body.props.fondos
+          .map((f) => ({ url: String(f?.url || '') }))
+          .filter((f) => /^https?:[/][/]/.test(f.url) && f.url.length < 600)
+          .slice(0, 8);
+      }
       if (cola.length >= 10) return json(res, 429, { error: 'Hay muchos videos en cola, probá en unos minutos' });
       const id = randomUUID();
       trabajos.set(id, { estado: 'en_cola', progreso: 0, creado: Date.now() });

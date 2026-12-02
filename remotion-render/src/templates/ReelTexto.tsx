@@ -1,5 +1,5 @@
 import React from 'react';
-import { AbsoluteFill, Audio, CalculateMetadataFunction, Loop, OffthreadVideo, Sequence } from 'remotion';
+import { AbsoluteFill, Audio, CalculateMetadataFunction, interpolate, Loop, OffthreadVideo, Sequence, useCurrentFrame } from 'remotion';
 import {
   CUERPO,
   Cierre,
@@ -36,6 +36,8 @@ export type ReelTextoProps = {
   fondo?: string;
   /** Segundos que dura el video de fondo (para repetirlo si el reel es más largo). */
   fondoSeg?: number | string;
+  /** Un video de fondo distinto por escena (se reparten en orden y se repiten si hay menos que escenas). */
+  fondos?: { url: string }[];
   /** Locución generada por el servicio de render (una por escena; null = esa escena va sin voz). */
   vozLineas?: ({ url: string; seg: number } | null)[];
   voz?: string;
@@ -121,8 +123,25 @@ const Frase: React.FC<{ texto: string; n?: number; gancho?: boolean; color: Retu
   );
 };
 
+/** Video de fondo de una escena: entra y sale con un fundido y se acerca despacio. */
+const FondoEscena: React.FC<{ url: string; dur: number; ultima: boolean }> = ({ url, dur, ultima }) => {
+  const frame = useCurrentFrame();
+  const opacity = interpolate(frame, ultima ? [0, 8] : [0, 8, dur - 8, dur], ultima ? [0, 1] : [0, 1, 1, 0], {
+    extrapolateLeft: 'clamp',
+    extrapolateRight: 'clamp',
+  });
+  const zoom = interpolate(frame, [0, dur], [1, 1.08]);
+  return (
+    <AbsoluteFill style={{ opacity }}>
+      <OffthreadVideo src={url} muted style={{ width: '100%', height: '100%', objectFit: 'cover', transform: `scale(${zoom})` }} />
+      <AbsoluteFill style={{ background: 'rgba(8,12,24,0.62)' }} />
+    </AbsoluteFill>
+  );
+};
+
 export const ReelTexto: React.FC<ReelTextoProps> = (props) => {
-  const conFondo = /^https?:\/\//.test(props.fondo || '');
+  const clips = (props.fondos || []).map((f) => f?.url).filter((u): u is string => /^https?:[/][/]/.test(u || ''));
+  const conFondo = clips.length > 0 || /^https?:[/][/]/.test(props.fondo || '');
   const color = colores(
     conFondo ? 'oscuro' : props.tema,
     props.acento,
@@ -132,7 +151,7 @@ export const ReelTexto: React.FC<ReelTextoProps> = (props) => {
   return (
     <AbsoluteFill style={{ background: color.fondo }}>
       <Fuentes marca={props.marca} />
-      {conFondo && (
+      {conFondo && !clips.length && (
         <AbsoluteFill>
           <Loop durationInFrames={Math.max(FPS * 3, Math.round((Number(props.fondoSeg) || 10) * FPS))}>
             <OffthreadVideo src={props.fondo!} muted style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
@@ -144,6 +163,7 @@ export const ReelTexto: React.FC<ReelTextoProps> = (props) => {
       {lista.map((e, i) => (
         <Sequence key={i} from={e.desde} durationInFrames={e.dur}>
           {props.vozLineas?.[i] && <Audio src={props.vozLineas[i]!.url} />}
+          {clips.length > 0 && <FondoEscena url={clips[i % clips.length]} dur={e.dur} ultima={e.tipo === 'cierre'} />}
           <Escena dur={e.dur} ultima={e.tipo === 'cierre'}>
             {e.tipo === 'cierre' ? (
               <Cierre cierre={e.texto} web={props.web} color={color} logo={props.marca?.logo} />

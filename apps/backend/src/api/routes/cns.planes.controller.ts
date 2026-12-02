@@ -64,6 +64,8 @@ interface PiezaIA {
   paginas?: { titulo: string; texto?: string }[];
   /** Qué buscar en Pixabay (2 o 3 palabras en español) para un video de fondo o fotos de stock. */
   busqueda?: string;
+  /** Una búsqueda distinta por escena (hasta 4) para que el video cambie de clip. */
+  busquedas?: string[];
   cierre?: string;
   guion?: string;
   leyenda: string;
@@ -242,12 +244,12 @@ export class CnsPlanesController {
             '- "grabar": necesita a una persona en cámara (opinión, historia, detrás de escena, demo). Escribí el guion para grabar segundo a segundo ' +
             '(gancho A y B, qué se dice, qué se muestra, texto en pantalla, CTA).\n' +
             (pixabayActivo()
-              ? 'Para cada pieza de remotion agregá "busqueda": 2 o 3 palabras en español para buscar en Pixabay un video de fondo (remotion-texto) o fotos de stock (remotion-fotos sin fotos del cliente) que acompañen el tema, concretas y visuales (por ejemplo "cafetería", "oficina moderna", "manos escribiendo"), sin marcas ni personas famosas.\n'
+              ? 'Para cada pieza de remotion agregá "busqueda": 2 o 3 palabras en español para buscar en Pixabay un video de fondo (remotion-texto) o fotos de stock (remotion-fotos sin fotos del cliente) que acompañen el tema, concretas y visuales (por ejemplo "cafetería", "oficina moderna", "manos escribiendo"), sin marcas ni personas famosas. En "busquedas" poné 3 o 4 búsquedas distintas, una por escena, para que el video cambie de imagen con cada frase.\n'
               : '') +
             'Preferí remotion cuando la pieza funcione sin persona; usá "grabar" cuando la cara y la voz sean la clave.\n\n' +
             'Respondé SOLO un JSON: {"piezas": [{"fecha": "YYYY-MM-DD", "hora": "HH:MM", "titulo": "...", "objetivo": "conocer|confiar|consultar", ' +
             '"formato": "remotion-texto|remotion-fotos|remotion-carrusel|grabar", "gancho": "...", "frases": ["..."], "fotos": [1,2,3], "textos_fotos": ["..."], "paginas": [{"titulo": "...", "texto": "..."}], ' +
-            '"busqueda": "...", "cierre": "...", "guion": "...", "leyenda": "texto para publicar con el video, con CTA y hashtags si corresponde"}]}. ' +
+            '"busqueda": "...", "busquedas": ["...", "...", "..."], "cierre": "...", "guion": "...", "leyenda": "texto para publicar con el video, con CTA y hashtags si corresponde"}]}. ' +
             'Las frases y textos en pantalla: cortas (máximo 8 palabras), sin emojis.',
         },
         {
@@ -327,8 +329,8 @@ export class CnsPlanesController {
       if (formato !== 'grabar') {
         try {
           // Pixabay: lo que se usa se descarga a nuestro almacenamiento y queda en la biblioteca del cliente
-          const traerDePixabay = async (tipo: 'imagen' | 'video', cuantos: number) => {
-            const lista = (await buscarPixabay(tipo, pz.busqueda || '', { orientacion: 'horizontal', cantidad: 12 }).catch(() => [])).slice(0, cuantos);
+          const traerDePixabay = async (tipo: 'imagen' | 'video', cuantos: number, termino?: string) => {
+            const lista = (await buscarPixabay(tipo, termino || pz.busqueda || '', { orientacion: 'horizontal', cantidad: 12 }).catch(() => [])).slice(0, cuantos);
             const traidos: { url: string; seg?: number }[] = [];
             for (const it of lista) {
               try {
@@ -353,7 +355,15 @@ export class CnsPlanesController {
             fotosPlan = (await traerDePixabay('imagen', 4)).map((x) => x.url);
             if (fotosPlan.length < 2) throw new Error('No se encontraron fotos en Pixabay para este tema');
           }
-          const fondoPixabay = formato === 'remotion-texto' && hayStock ? (await traerDePixabay('video', 1))[0] : undefined;
+          // varios clips: uno por cada búsqueda (si la IA no dio varias, se usa la principal)
+          const terminos = [...new Set([...(pz.busquedas || []), pz.busqueda || ''].map((x) => String(x || '').trim()).filter(Boolean))].slice(0, 4);
+          const clips: { url: string; seg?: number }[] = [];
+          if (formato === 'remotion-texto' && hayStock) {
+            for (const t of terminos) {
+              const c = (await traerDePixabay('video', 1, t))[0];
+              if (c) clips.push(c);
+            }
+          }
           if (formato === 'remotion-carrusel') {
             const fotosFondo = fotosPlan.length ? fotosPlan : hayStock ? (await traerDePixabay('imagen', 3)).map((x) => x.url) : [];
             const imagenes = await renderCarrusel({
@@ -388,8 +398,7 @@ export class CnsPlanesController {
                   gancho: pz.gancho,
                   frases: (pz.frases || []).join('\n'),
                   tema: 'oscuro',
-                  fondo: fondoPixabay?.url,
-                  fondoSeg: fondoPixabay?.seg,
+                  fondos: clips.map((c) => ({ url: c.url })),
                 }, avance);
           const archivo = await this.storage.uploadSimple(video);
           const guardado = await this._mediaService.saveFile(org.id, archivo.split('/').pop()!, archivo, `${pz.titulo} (plan)`);
