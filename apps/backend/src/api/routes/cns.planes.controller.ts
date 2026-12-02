@@ -326,6 +326,8 @@ export class CnsPlanesController {
 
       let media: { id: string; path: string } | null = null;
       const medios: { id: string; path: string }[] = [];
+      // material de stock bajado para armar esta pieza: se borra apenas el video queda listo (queda solo el video)
+      const descargados: { id: string; path: string }[] = [];
       if (formato !== 'grabar') {
         try {
           // Pixabay: lo que se usa se descarga a nuestro almacenamiento y queda en la biblioteca del cliente
@@ -337,6 +339,7 @@ export class CnsPlanesController {
                 const archivo = await this.storage.uploadSimple(it.url);
                 const g = await this._mediaService.saveFile(org.id, archivo.split('/').pop()!, archivo, `Pixabay · ${it.tags}`.slice(0, 120));
                 await this._mediaService.editMedia(org.id, g.id, { customerId: cliente.id });
+                descargados.push({ id: g.id, path: g.path });
                 traidos.push({ url: urlInternaMedio(g.path)!, seg: it.duracion });
               } catch {}
             }
@@ -421,6 +424,11 @@ export class CnsPlanesController {
             where: { id: pieza.id },
             data: { estado: 'para-grabar', formato: 'grabar', error: `No se pudo generar el video: ${String(e?.message || e).slice(0, 200)}` },
           });
+        } finally {
+          for (const d of descargados) {
+            await this._mediaService.deleteMedia(org.id, d.id).catch(() => null);
+            await this.storage.removeFile(d.path).catch(() => null);
+          }
         }
       }
 
