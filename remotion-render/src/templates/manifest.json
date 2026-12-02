@@ -41,6 +41,12 @@
         "defecto": "claro"
       },
       {
+        "nombre": "fondo",
+        "etiqueta": "Video de fondo (enlace de un video de la biblioteca, opcional)",
+        "tipo": "texto",
+        "defecto": ""
+      },
+      {
         "nombre": "acento",
         "etiqueta": "Color de acento",
         "tipo": "color",

@@ -19,6 +19,7 @@ import { MediaService } from '@gitroom/nestjs-libraries/database/prisma/media/me
 import { PostsService } from '@gitroom/nestjs-libraries/database/prisma/posts/posts.service';
 import { UploadFactory } from '@gitroom/nestjs-libraries/upload/upload.factory';
 import { makeId } from '@gitroom/nestjs-libraries/services/make.is';
+import { buscarPixabay, pixabayActivo } from '@gitroom/nestjs-libraries/videos/pixabay/pixabay';
 import { openAiSdkOptions } from '@gitroom/nestjs-libraries/openai/openai.config';
 import {
   remotionDisponible,
@@ -58,6 +59,8 @@ interface PiezaIA {
   frases?: string[];
   fotos?: number[];
   textos_fotos?: string[];
+  /** Qué buscar en Pixabay (2 o 3 palabras en español) para un video de fondo o fotos de stock. */
+  busqueda?: string;
   cierre?: string;
   guion?: string;
   leyenda: string;
@@ -234,10 +237,14 @@ export class CnsPlanesController {
             '- "remotion-fotos": fotos del cliente con un texto en cada una (solo si hay fotos en su biblioteca; indicá los números de las fotos).\n' +
             '- "grabar": necesita a una persona en cámara (opinión, historia, detrás de escena, demo). Escribí el guion para grabar segundo a segundo ' +
             '(gancho A y B, qué se dice, qué se muestra, texto en pantalla, CTA).\n' +
+            (pixabayActivo()
+              ? 'Para cada pieza de remotion agregá "busqueda": 2 o 3 palabras en español para buscar en Pixabay un video de fondo (remotion-texto) o fotos de stock (remotion-fotos sin fotos del cliente) que acompañen el tema, concretas y visuales (por ejemplo "cafetería", "oficina moderna", "manos escribiendo"), sin marcas ni personas famosas.
+'
+              : '') +
             'Preferí remotion cuando la pieza funcione sin persona; usá "grabar" cuando la cara y la voz sean la clave.\n\n' +
             'Respondé SOLO un JSON: {"piezas": [{"fecha": "YYYY-MM-DD", "hora": "HH:MM", "titulo": "...", "objetivo": "conocer|confiar|consultar", ' +
             '"formato": "remotion-texto|remotion-fotos|grabar", "gancho": "...", "frases": ["..."], "fotos": [1,2,3], "textos_fotos": ["..."], ' +
-            '"cierre": "...", "guion": "...", "leyenda": "texto para publicar con el video, con CTA y hashtags si corresponde"}]}. ' +
+            '"busqueda": "...", "cierre": "...", "guion": "...", "leyenda": "texto para publicar con el video, con CTA y hashtags si corresponde"}]}. ' +
             'Las frases y textos en pantalla: cortas (máximo 8 palabras), sin emojis.',
         },
         {
@@ -287,7 +294,8 @@ export class CnsPlanesController {
       const fecha = new Date(`${pz.fecha}T${/^\d{2}:\d{2}$/.test(pz.hora || '') ? pz.hora : '19:00'}:00${ZONA}`);
       const fechaOk = isNaN(fecha.getTime()) ? new Date(Date.now() + (i + 1) * 86400000) : fecha;
       let formato = pz.formato;
-      if (formato === 'remotion-fotos' && (ctx.imagenes.length < 2 || !(pz.fotos || []).length)) formato = 'remotion-texto';
+      const hayStock = pixabayActivo() && !!pz.busqueda?.trim();
+      if (formato === 'remotion-fotos' && !hayStock && (ctx.imagenes.length < 2 || !(pz.fotos || []).length)) formato = 'remotion-texto';
       if (!op.generarVideos && formato !== 'grabar') formato = 'grabar';
 
       const pieza = await this._prisma.cnsPieza.create({
@@ -313,17 +321,37 @@ export class CnsPlanesController {
       let media: { id: string; path: string } | null = null;
       if (formato !== 'grabar') {
         try {
+          // Pixabay: lo que se usa se descarga a nuestro almacenamiento y queda en la biblioteca del cliente
+          const traerDePixabay = async (tipo: 'imagen' | 'video', cuantos: number) => {
+            const lista = (await buscarPixabay(tipo, pz.busqueda || '', { orientacion: 'vertical', cantidad: 12 }).catch(() => [])).slice(0, cuantos);
+            const traidos: string[] = [];
+            for (const it of lista) {
+              try {
+                const archivo = await this.storage.uploadSimple(it.url);
+                const g = await this._mediaService.saveFile(org.id, archivo.split('/').pop()!, archivo, `Pixabay · ${it.tags}`.slice(0, 120));
+                await this._mediaService.editMedia(org.id, g.id, { customerId: cliente.id });
+                traidos.push(urlInternaMedio(g.path)!);
+              } catch {}
+            }
+            return traidos;
+          };
           const comunes = { cierre: pz.cierre || 'Escribinos', web: marca?.web || '', acento: marca?.colorAcento, marca: marcaVideo, duracion: op.duracion ? String(op.duracion) : undefined };
+          let fotosPlan = (pz.fotos || [])
+            .map((n) => ctx.imagenes[Number(n) - 1])
+            .filter(Boolean)
+            .slice(0, 6)
+            .map((f) => urlInternaMedio(f!.path));
+          if (formato === 'remotion-fotos' && fotosPlan.length < 2 && hayStock) {
+            fotosPlan = await traerDePixabay('imagen', 4);
+            if (fotosPlan.length < 2) throw new Error('No se encontraron fotos en Pixabay para este tema');
+          }
+          const fondoPixabay = formato === 'remotion-texto' && hayStock ? (await traerDePixabay('video', 1))[0] : undefined;
           const video =
             formato === 'remotion-fotos'
               ? await renderRemotion('fotos-con-texto', 'vertical', {
                   ...comunes,
                   titulo: pz.gancho,
-                  fotos: (pz.fotos || [])
-                    .map((n) => ctx.imagenes[Number(n) - 1])
-                    .filter(Boolean)
-                    .slice(0, 6)
-                    .map((f) => urlInternaMedio(f!.path)),
+                  fotos: fotosPlan,
                   textos: (pz.textos_fotos || []).join('\n'),
                 })
               : await renderRemotion('reel-texto', 'vertical', {
@@ -331,6 +359,7 @@ export class CnsPlanesController {
                   gancho: pz.gancho,
                   frases: (pz.frases || []).join('\n'),
                   tema: 'oscuro',
+                  fondo: fondoPixabay,
                 });
           const archivo = await this.storage.uploadSimple(video);
           const guardado = await this._mediaService.saveFile(org.id, archivo.split('/').pop()!, archivo, `${pz.titulo} (plan)`);

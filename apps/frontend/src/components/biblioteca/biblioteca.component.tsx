@@ -9,6 +9,7 @@ import { clienteActivo } from '@gitroom/frontend/components/new-layout/cliente.a
 import { useToaster } from '@gitroom/react/toaster/toaster';
 import { useModals } from '@gitroom/frontend/components/layout/new-modal';
 import { useVariables } from '@gitroom/react/helpers/variable.context';
+import { PixabayBuscador } from '@gitroom/frontend/components/biblioteca/pixabay.component';
 
 interface Medio {
   id: string;
@@ -2199,6 +2200,7 @@ export const BibliotecaComponent: FC = () => {
     };
   }, []);
 
+  const [pixabay, setPixabay] = useState(false);
   const subir = useCallback(
     async (files: FileList | null) => {
       if (!files?.length) return;
@@ -2369,9 +2371,13 @@ export const BibliotecaComponent: FC = () => {
             className="hidden"
             onChange={(e) => subir(e.target.files)}
           />
+          <button className={boton} onClick={() => setPixabay(true)}>
+            Pixabay
+          </button>
           <button className={botonPrincipal} disabled={subiendo} onClick={() => archivo.current?.click()}>
             {subiendo ? 'Subiendo...' : '+ Subir'}
           </button>
+          {pixabay && <PixabayBuscador onCerrar={() => setPixabay(false)} onImportado={() => { mutate(); recargarClientes(); }} />}
         </div>
       </div>
 

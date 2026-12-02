@@ -20,6 +20,7 @@ import { MediaController } from '@gitroom/backend/api/routes/media.controller';
 import { CnsAutomaticoController } from '@gitroom/backend/api/routes/cns.automatico.controller';
 import { CnsContenidoController } from '@gitroom/backend/api/routes/cns.contenido.controller';
 import { CnsPlanesController } from '@gitroom/backend/api/routes/cns.planes.controller';
+import { CnsPixabayController } from '@gitroom/backend/api/routes/cns.pixabay.controller';
 import { ClippingController } from '@gitroom/backend/api/routes/clipping.controller';
 import { MediaWidgetController } from '@gitroom/backend/api/routes/media.widget.controller';
 import { UploadWidgetAuthMiddleware } from '@gitroom/backend/services/auth/upload.widget.auth.middleware';
@@ -72,6 +73,7 @@ const authenticatedController = [
   CnsAutomaticoController,
   CnsContenidoController,
   CnsPlanesController,
+  CnsPixabayController,
   ClippingController,
   BillingController,
   NotificationsController,

@@ -1,5 +1,5 @@
 import React from 'react';
-import { AbsoluteFill, Audio, CalculateMetadataFunction, Sequence } from 'remotion';
+import { AbsoluteFill, Audio, CalculateMetadataFunction, Sequence, Video } from 'remotion';
 import {
   CUERPO,
   Cierre,
@@ -32,6 +32,8 @@ export type ReelTextoProps = {
   volumenMusica?: string;
   /** Segundos que debe durar el video (opcional: si no, dura lo que pide el texto). */
   duracion?: number | string;
+  /** Video de fondo (https). Con fondo, el texto va en claro sobre una capa oscura. */
+  fondo?: string;
   /** Locución generada por el servicio de render (una por escena; null = esa escena va sin voz). */
   vozLineas?: ({ url: string; seg: number } | null)[];
   voz?: string;
@@ -118,11 +120,22 @@ const Frase: React.FC<{ texto: string; n?: number; gancho?: boolean; color: Retu
 };
 
 export const ReelTexto: React.FC<ReelTextoProps> = (props) => {
-  const color = colores(props.tema, props.acento, props.marca);
+  const conFondo = /^https?:///.test(props.fondo || '');
+  const color = colores(
+    conFondo ? 'oscuro' : props.tema,
+    props.acento,
+    conFondo && props.marca ? { ...props.marca, colorFondo: undefined, colorTexto: undefined } : props.marca,
+  );
   const lista = escenas(props);
   return (
     <AbsoluteFill style={{ background: color.fondo }}>
       <Fuentes marca={props.marca} />
+      {conFondo && (
+        <AbsoluteFill>
+          <Video src={props.fondo!} muted loop style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+          <AbsoluteFill style={{ background: 'rgba(8,12,24,0.62)' }} />
+        </AbsoluteFill>
+      )}
       <MusicaDeFondo eleccion={props.musica} volumen={props.vozLineas?.some(Boolean) ? 'Bajo' : props.volumenMusica} semilla={props.gancho || ''} />
       {lista.map((e, i) => (
         <Sequence key={i} from={e.desde} durationInFrames={e.dur}>
