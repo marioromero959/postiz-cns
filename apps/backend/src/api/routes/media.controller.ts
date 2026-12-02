@@ -14,7 +14,7 @@ import {
 } from '@nestjs/common';
 import { Request, Response } from 'express';
 import { GetOrgFromRequest } from '@gitroom/nestjs-libraries/user/org.from.request';
-import { ClienteActivo } from '@gitroom/backend/api/routes/cns.cliente.activo';
+import { ClienteActivo, clienteDe } from '@gitroom/backend/api/routes/cns.cliente.activo';
 import { Organization } from '@prisma/client';
 import { MediaService } from '@gitroom/nestjs-libraries/database/prisma/media/media.service';
 import { ApiTags } from '@nestjs/swagger';
@@ -35,6 +35,15 @@ export class MediaController {
     private _mediaService: MediaService,
     private _subscriptionService: SubscriptionService
   ) {}
+
+  /** CNS: lo que se sube queda en el cliente elegido en el logo (si no, la biblioteca filtrada por cliente lo esconde). */
+  private async alCliente<T>(org: Organization, medio: T, activo: string | null): Promise<T> {
+    if (activo && medio && (medio as any).id) {
+      await this._mediaService.editMedia(org.id, (medio as any).id, { customerId: activo }).catch(() => null);
+      (medio as any).customerId = activo;
+    }
+    return medio;
+  }
 
   @Delete('/:id')
   deleteMedia(@GetOrgFromRequest() org: Organization, @Param('id') id: string) {
@@ -123,17 +132,18 @@ export class MediaController {
   @UseInterceptors(FileInterceptor('file', streamUploadOptions()))
   async uploadServer(
     @GetOrgFromRequest() org: Organization,
-    @UploadedFile() file: Express.Multer.File
+    @UploadedFile() file: Express.Multer.File,
+    @ClienteActivo() activo: string | null
   ) {
     if (!file) {
       throw new BadRequestException('No file provided');
     }
-    return this._mediaService.saveFile(
+    return this.alCliente(org, await this._mediaService.saveFile(
       org.id,
       file.filename,
       file.path,
       file.originalname
-    );
+    ), activo);
   }
 
   @Post('/save-media')
@@ -141,17 +151,18 @@ export class MediaController {
     @GetOrgFromRequest() org: Organization,
     @Req() req: Request,
     @Body('name') name: string,
-    @Body('originalName') originalName: string
+    @Body('originalName') originalName: string,
+    @ClienteActivo() activo: string | null
   ) {
     if (!name) {
       return false;
     }
-    return this._mediaService.saveFile(
+    return this.alCliente(org, await this._mediaService.saveFile(
       org.id,
       name,
       process.env.CLOUDFLARE_BUCKET_URL + '/' + name,
       originalName || undefined
-    );
+    ), activo);
   }
 
   @Post('/information')
@@ -167,7 +178,8 @@ export class MediaController {
   async uploadSimple(
     @GetOrgFromRequest() org: Organization,
     @UploadedFile('file') file: Express.Multer.File,
-    @Body('preventSave') preventSave: string = 'false'
+    @Body('preventSave') preventSave: string = 'false',
+    @ClienteActivo() activo: string | null
   ) {
     if (!file) {
       throw new BadRequestException('No file provided');
@@ -177,12 +189,12 @@ export class MediaController {
       return { path: file.path };
     }
 
-    return this._mediaService.saveFile(
+    return this.alCliente(org, await this._mediaService.saveFile(
       org.id,
       file.filename,
       file.path,
       file.originalname
-    );
+    ), activo);
   }
 
   @Post('/:endpoint')
@@ -210,6 +222,7 @@ export class MediaController {
       originalName || undefined
     );
 
+    await this.alCliente(org, saveFile as any, clienteDe(req));
     res.status(200).json({ ...upload, saved: saveFile });
   }
 

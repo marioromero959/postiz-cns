@@ -74,6 +74,7 @@ export const GenerarPlan: FC<{ onListo: () => void }> = ({ onListo }) => {
   const [semanas, setSemanas] = useState(1);
   const [porSemana, setPorSemana] = useState(3);
   const [videos, setVideos] = useState(true);
+  const [duracion, setDuracion] = useState(0);
   const [indicaciones, setIndicaciones] = useState('');
   const [plan, setPlan] = useState<{ id: string; estado?: string; etapa?: string; progreso?: number; error?: string; piezas?: number; videos?: number } | null>(null);
   const listaClientes = Array.isArray(clientes) ? clientes : [];
@@ -121,7 +122,7 @@ export const GenerarPlan: FC<{ onListo: () => void }> = ({ onListo }) => {
   const empezar = async () => {
     const r = await fetch('/cns/planes', {
       method: 'POST',
-      body: JSON.stringify({ cliente, redes, desde, semanas, porSemana, generarVideos: videos, indicaciones }),
+      body: JSON.stringify({ cliente, redes, desde, semanas, porSemana, generarVideos: videos, duracion, indicaciones }),
     });
     const j = await r.json().catch(() => ({}));
     if (!r.ok || !j?.id) {
@@ -209,6 +210,19 @@ export const GenerarPlan: FC<{ onListo: () => void }> = ({ onListo }) => {
         <input type="checkbox" checked={videos} onChange={(e) => setVideos(e.target.checked)} disabled={!!enCurso} />
         Generar con Remotion los videos que se puedan (si no, todo queda para grabar)
       </label>
+      {videos && (
+        <label className="flex flex-col gap-[6px] max-w-[260px]">
+          <span className="text-[14px]">Duración de los videos</span>
+          <select className={campo} value={duracion} onChange={(e) => setDuracion(Number(e.target.value))} disabled={!!enCurso}>
+            <option value={0}>Automática (según el texto)</option>
+            {[15, 20, 30, 45, 60].map((s) => (
+              <option key={s} value={s}>
+                {s} segundos
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
       <label className="flex flex-col gap-[6px]">
         <span className="text-[14px]">Indicaciones para este plan (opcional)</span>
         <textarea
@@ -216,7 +230,6 @@ export const GenerarPlan: FC<{ onListo: () => void }> = ({ onListo }) => {
           rows={3}
           value={indicaciones}
           onChange={(e) => setIndicaciones(e.target.value)}
-          placeholder="Ej: diciembre, promo de Navidad Morena; una pieza de curiosidades del café; que inviten a reservar por WhatsApp"
           disabled={!!enCurso}
         />
       </label>

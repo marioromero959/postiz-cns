@@ -141,7 +141,7 @@ const AiVideoModal: FC<{
     return (
       <div className="flex flex-col gap-[10px]">
         <div className="text-[14px]">
-          {t('choose_a_video_type', 'Choose a video type')}
+          {t('choose_a_video_type', 'Elegí un tipo de video')}
         </div>
         {list.map((p) => (
           <Button key={p.identifier} type="button" onClick={() => setType(p)}>

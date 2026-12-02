@@ -87,6 +87,7 @@ export class CnsPlanesController {
       redes: string[];
       indicaciones?: string;
       generarVideos?: boolean;
+      duracion?: number;
     }
   ) {
     const cliente = await this._prisma.customer.findFirst({
@@ -115,6 +116,7 @@ export class CnsPlanesController {
       porSemana: Math.max(1, Math.min(7, Number(body.porSemana) || 3)),
       indicaciones: String(body.indicaciones || '').slice(0, 1500),
       generarVideos: body.generarVideos !== false && remotionDisponible(),
+      duracion: [15, 20, 30, 45, 60].includes(Number(body.duracion)) ? Number(body.duracion) : 0,
     }).catch((e) => {
       p.estado = 'error';
       p.error = String(e?.message || e).slice(0, 500);
@@ -203,7 +205,7 @@ export class CnsPlanesController {
     planId: string,
     cliente: { id: string; name: string },
     redes: any[],
-    op: { desde: string; semanas: number; porSemana: number; indicaciones: string; generarVideos: boolean }
+    op: { desde: string; semanas: number; porSemana: number; indicaciones: string; generarVideos: boolean; duracion: number }
   ) {
     const marca = await this._prisma.cnsMarca.findUnique({ where: { customerId: cliente.id } });
     const ctx = await this.contexto(org, cliente.id);
@@ -255,7 +257,8 @@ export class CnsPlanesController {
               : '## Redes\nTodavía no hay redes conectadas: pensá el contenido para Instagram, Facebook y TikTok en general.\n\n') +
             (op.indicaciones ? `## Indicaciones de este plan\n${op.indicaciones}\n\n` : '') +
             `Armá ${total} piezas entre ${op.desde} y ${hasta} (${op.porSemana} por semana, repartidas en días distintos, en horarios buenos para esas redes).` +
-            (op.generarVideos ? '' : ' Esta vez NO se generan videos: todas las piezas tienen que ser "grabar".'),
+            (op.generarVideos ? '' : ' Esta vez NO se generan videos: todas las piezas tienen que ser "grabar".') +
+            (op.generarVideos && op.duracion ? ` Los videos de Remotion tienen que durar unos ${op.duracion} segundos: ajustá la cantidad de frases y fotos a ese largo.` : ''),
         },
       ],
     });
@@ -310,7 +313,7 @@ export class CnsPlanesController {
       let media: { id: string; path: string } | null = null;
       if (formato !== 'grabar') {
         try {
-          const comunes = { cierre: pz.cierre || 'Escribinos', web: marca?.web || '', acento: marca?.colorAcento, marca: marcaVideo };
+          const comunes = { cierre: pz.cierre || 'Escribinos', web: marca?.web || '', acento: marca?.colorAcento, marca: marcaVideo, duracion: op.duracion ? String(op.duracion) : undefined };
           const video =
             formato === 'remotion-fotos'
               ? await renderRemotion('fotos-con-texto', 'vertical', {

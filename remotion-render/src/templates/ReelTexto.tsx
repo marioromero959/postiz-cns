@@ -30,6 +30,8 @@ export type ReelTextoProps = {
   marca?: Marca;
   musica?: string;
   volumenMusica?: string;
+  /** Segundos que debe durar el video (opcional: si no, dura lo que pide el texto). */
+  duracion?: number | string;
 };
 
 const DUR_GANCHO = 75;
@@ -43,6 +45,13 @@ const escenas = (p: ReelTextoProps) => {
     ...frases.map((texto, i) => ({ tipo: 'frase' as const, texto, dur: durFrase(texto), n: i + 1 })),
     { tipo: 'cierre', texto: p.cierre || '', dur: DUR_CIERRE },
   ];
+  // Si se pidió una duración, se estiran o acortan todas las escenas por igual
+  const objetivo = Math.round(parseInt(String(p.duracion), 10) * FPS);
+  if (objetivo >= FPS * 5) {
+    const base = lista.reduce((s, e) => s + e.dur, 0) - SOLAPE * (lista.length - 1);
+    const k = Math.min(4, Math.max(0.4, objetivo / base));
+    lista.forEach((e) => (e.dur = Math.max(24, Math.round(e.dur * k))));
+  }
   let desde = 0;
   return lista.map((e) => {
     const conDesde = { ...e, desde };

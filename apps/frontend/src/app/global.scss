@@ -739,7 +739,15 @@ html[dir='rtl'] [dir='ltr'] {
 }
 
 .copilotKitMessage a {
-  color: var(--new-btn-text) !important;
+  color: var(--new-btn-primary) !important;
+  text-decoration: underline;
+}
+.copilotKitUserMessage,
+.copilotKitUserMessage * {
+  color: #ffffff;
+}
+.copilotKitUserMessage a {
+  color: #ffffff !important;
 }
 
 @keyframes marquee-up {

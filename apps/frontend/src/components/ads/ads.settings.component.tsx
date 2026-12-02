@@ -55,6 +55,12 @@ const emptyClient = (): AdsClientSettings => ({
   instagram: emptyProvider(),
 });
 
+const ACENTOS: Record<string, string> = {
+  'Google Ads': '#4285F4',
+  'Meta Ads (Facebook)': '#1877F2',
+  'Instagram Ads': '#E4405F',
+};
+
 function ProviderCard({
   title,
   subtitle,
@@ -74,29 +80,41 @@ function ProviderCard({
     placeholder?: string;
   }>;
 }) {
+  const acento = ACENTOS[title] || '#0E82EC';
   return (
-    <div className="border border-fifth rounded-[8px] bg-sixth p-[20px] flex flex-col gap-[14px]">
-      <div className="flex items-start justify-between gap-3 flex-wrap">
-        <div>
-          <h3 className="text-[18px] font-semibold">{title}</h3>
-          <p className="text-sm opacity-70 mt-1">{subtitle}</p>
+    <div
+      className="border border-newTableBorder rounded-[14px] bg-newTableHeader overflow-hidden flex flex-col shadow-sm"
+      style={{ borderTop: `4px solid ${acento}`, opacity: value.enabled ? 1 : 0.92 }}
+    >
+      <div className="flex items-start justify-between gap-3 p-[18px] pb-[12px]">
+        <div className="flex items-start gap-[12px] min-w-0">
+          <span
+            className="w-[40px] h-[40px] rounded-[10px] flex items-center justify-center text-white font-bold text-[16px] shrink-0"
+            style={{ background: acento }}
+          >
+            {title.charAt(0)}
+          </span>
+          <div className="min-w-0">
+            <h3 className="text-[17px] font-semibold leading-tight">{title}</h3>
+            <p className="text-[12px] opacity-60 mt-1">{subtitle}</p>
+          </div>
         </div>
-        <label className="flex items-center gap-2 text-sm cursor-pointer">
+        <label className="flex items-center gap-2 text-[13px] cursor-pointer shrink-0 px-[10px] h-[28px] rounded-full border border-newTableBorder">
           <input
             type="checkbox"
             checked={value.enabled}
             onChange={(e) => onChange({ ...value, enabled: e.target.checked })}
           />
-          Activo
+          <span style={{ color: value.enabled ? acento : undefined }}>{value.enabled ? 'Activo' : 'Inactivo'}</span>
         </label>
       </div>
 
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-[12px]">
+      <div className="flex flex-col gap-[12px] px-[18px] pb-[14px]">
         {fields.map((f) => (
-          <label key={String(f.key)} className="flex flex-col gap-1 text-sm">
-            <span className="opacity-80">{f.label}</span>
+          <label key={String(f.key)} className="flex flex-col gap-1 text-[13px]">
+            <span className="opacity-70">{f.label}</span>
             <input
-              className="bg-newBgColorInner border border-fifth rounded-[6px] px-3 py-2 outline-none"
+              className="bg-newBgColorInner border border-newTableBorder rounded-[8px] px-3 py-2 outline-none focus:border-[#0E82EC]"
               value={String(value[f.key] ?? '')}
               placeholder={f.placeholder}
               onChange={(e) =>
@@ -105,23 +123,24 @@ function ProviderCard({
             />
           </label>
         ))}
-      </div>
 
-      <label className="flex flex-col gap-1 text-sm">
-        <span className="opacity-80">Notas</span>
+      <label className="flex flex-col gap-1 text-[13px]">
+        <span className="opacity-70">Notas</span>
         <textarea
-          className="bg-newBgColorInner border border-fifth rounded-[6px] px-3 py-2 outline-none min-h-[80px]"
+          className="bg-newBgColorInner border border-newTableBorder rounded-[8px] px-3 py-2 outline-none min-h-[70px] focus:border-[#0E82EC]"
           value={value.notes}
           placeholder="Ej: Campaña awareness Q2"
           onChange={(e) => onChange({ ...value, notes: e.target.value })}
         />
       </label>
+      </div>
 
       <a
         href={managerUrl}
         target="_blank"
         rel="noreferrer"
-        className="text-sm underline opacity-80 hover:opacity-100 w-fit"
+        className="mt-auto mx-[18px] mb-[18px] h-[38px] rounded-[8px] text-[13px] font-semibold flex items-center justify-center text-white hover:opacity-90 transition-opacity"
+        style={{ background: acento }}
       >
         Abrir Ads Manager →
       </a>
@@ -246,7 +265,7 @@ export const AdsSettingsComponent = () => {
   }
 
   return (
-    <div className="flex flex-col gap-[20px] p-[20px] max-w-[1100px]">
+    <div className="flex flex-col gap-[20px] p-[20px] max-w-[1500px]">
       <div>
         <h2 className="text-[24px] font-semibold">
           {t('ads_by_client', 'Ads por cliente')}
@@ -303,6 +322,7 @@ export const AdsSettingsComponent = () => {
               </div>
             )}
 
+          <div className="grid grid-cols-1 lg:grid-cols-2 2xl:grid-cols-3 gap-[18px] items-stretch">
           <ProviderCard
             title="Google Ads"
             subtitle={`Campañas Search, Display, YouTube — ${selectedCustomer?.name || ''}`}
@@ -392,6 +412,8 @@ export const AdsSettingsComponent = () => {
               },
             ]}
           />
+
+          </div>
 
           <div className="flex gap-3">
             <Button loading={saving} onClick={save}>

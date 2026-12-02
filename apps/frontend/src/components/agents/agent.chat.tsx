@@ -63,7 +63,8 @@ export const AgentChat: FC = () => {
       <div
         style={
           {
-            '--copilot-kit-primary-color': 'var(--new-btn-text)',
+            '--copilot-kit-primary-color': 'var(--new-btn-primary)',
+            '--copilot-kit-contrast-color': '#ffffff',
             '--copilot-kit-background-color': 'var(--new-bg-color)',
           } as CopilotKitCSSProperties
         }

@@ -36,12 +36,23 @@ export type FotosConTextoProps = {
   marca?: Marca;
   musica?: string;
   volumenMusica?: string;
+  /** Segundos que debe durar el video (opcional: si no, dura lo que piden las fotos). */
+  duracion?: number | string;
 };
 
 const DUR_TITULO = 60;
 const DUR_FOTO = 90;
 const DUR_CIERRE = 90;
 const SOLAPE = 6;
+
+/** Duración de cada parte; con `duracion` se reparte para que el total dé esos segundos. */
+const tiempos = (p: FotosConTextoProps) => {
+  const n = Math.max(1, urlsFotos(p.fotos).length);
+  const base = DUR_TITULO + n * (DUR_FOTO - SOLAPE) + DUR_CIERRE - SOLAPE;
+  const objetivo = Math.round(parseInt(String(p.duracion), 10) * FPS);
+  const k = objetivo >= FPS * 5 ? Math.min(4, Math.max(0.4, objetivo / base)) : 1;
+  return { n, titulo: Math.round(DUR_TITULO * k), foto: Math.max(24, Math.round(DUR_FOTO * k)), cierre: Math.round(DUR_CIERRE * k) };
+};
 
 const urlsFotos = (fotos: FotosConTextoProps['fotos']) =>
   (Array.isArray(fotos) ? fotos : [])
@@ -50,25 +61,25 @@ const urlsFotos = (fotos: FotosConTextoProps['fotos']) =>
     .slice(0, 6);
 
 export const calcularFotosConTexto: CalculateMetadataFunction<FotosConTextoProps> = ({ props }) => {
-  const n = Math.max(1, urlsFotos(props.fotos).length);
+  const t = tiempos(props);
   return {
-    durationInFrames: DUR_TITULO + n * (DUR_FOTO - SOLAPE) + DUR_CIERRE - SOLAPE,
+    durationInFrames: t.titulo + t.n * (t.foto - SOLAPE) + t.cierre - SOLAPE,
     fps: FPS,
     ...TAMANOS[props.formato === 'horizontal' ? 'horizontal' : 'vertical'],
   };
 };
 
-const Foto: React.FC<{ url: string; texto?: string; indice: number; acento: string }> = ({ url, texto, indice, acento }) => {
+const Foto: React.FC<{ url: string; texto?: string; indice: number; acento: string; dur: number }> = ({ url, texto, indice, acento, dur }) => {
   const frame = useCurrentFrame();
   const vertical = useVertical();
   const a = useEntrada(8);
-  const opacity = interpolate(frame, [0, 8, DUR_FOTO - 8, DUR_FOTO], [0, 1, 1, 0], {
+  const opacity = interpolate(frame, [0, 8, dur - 8, dur], [0, 1, 1, 0], {
     extrapolateLeft: 'clamp',
     extrapolateRight: 'clamp',
   });
   // Ken Burns: zoom lento, alternando hacia dónde se mueve
-  const zoom = interpolate(frame, [0, DUR_FOTO], [1.04, 1.16]);
-  const mover = interpolate(frame, [0, DUR_FOTO], [0, indice % 2 ? -3 : 3]);
+  const zoom = interpolate(frame, [0, dur], [1.04, 1.16]);
+  const mover = interpolate(frame, [0, dur], [0, indice % 2 ? -3 : 3]);
   return (
     <AbsoluteFill style={{ opacity, overflow: 'hidden', background: '#0f172a' }}>
       <Img
@@ -130,23 +141,24 @@ export const FotosConTexto: React.FC<FotosConTextoProps> = (props) => {
   const color = colores('claro', props.acento, props.marca);
   const fotos = urlsFotos(props.fotos);
   const textos = lineas(props.textos, 6);
-  const inicioCierre = DUR_TITULO - SOLAPE + Math.max(1, fotos.length) * (DUR_FOTO - SOLAPE);
+  const t = tiempos(props);
+  const inicioCierre = t.titulo - SOLAPE + t.n * (t.foto - SOLAPE);
   return (
     <AbsoluteFill style={{ background: color.fondo }}>
       <Fuentes marca={props.marca} />
       <MusicaDeFondo eleccion={props.musica} volumen={props.volumenMusica} semilla={props.titulo || ''} />
-      <Sequence durationInFrames={DUR_TITULO}>
-        <Escena dur={DUR_TITULO}>
+      <Sequence durationInFrames={t.titulo}>
+        <Escena dur={t.titulo}>
           <Titulo texto={props.titulo || ''} color={color} nombre={props.marca?.nombre} />
         </Escena>
       </Sequence>
       {fotos.map((url, i) => (
-        <Sequence key={i} from={DUR_TITULO - SOLAPE + i * (DUR_FOTO - SOLAPE)} durationInFrames={DUR_FOTO}>
-          <Foto url={url} texto={textos[i]} indice={i} acento={color.acento} />
+        <Sequence key={i} from={t.titulo - SOLAPE + i * (t.foto - SOLAPE)} durationInFrames={t.foto}>
+          <Foto url={url} texto={textos[i]} indice={i} acento={color.acento} dur={t.foto} />
         </Sequence>
       ))}
-      <Sequence from={inicioCierre} durationInFrames={DUR_CIERRE}>
-        <Escena dur={DUR_CIERRE} ultima>
+      <Sequence from={inicioCierre} durationInFrames={t.cierre}>
+        <Escena dur={t.cierre} ultima>
           <Cierre cierre={props.cierre} web={props.web} color={color} logo={props.marca?.logo} />
         </Escena>
       </Sequence>

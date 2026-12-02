@@ -47,6 +47,20 @@
         "defecto": "#0e82ec"
       },
       {
+        "nombre": "duracion",
+        "etiqueta": "Duración del video",
+        "tipo": "opcion",
+        "opciones": [
+          "Automática",
+          "15 segundos",
+          "20 segundos",
+          "30 segundos",
+          "45 segundos",
+          "60 segundos"
+        ],
+        "defecto": "Automática"
+      },
+      {
         "nombre": "musica",
         "etiqueta": "Música de fondo (libre de derechos)",
         "tipo": "opcion",
@@ -122,6 +136,20 @@
         "etiqueta": "Color de acento",
         "tipo": "color",
         "defecto": "#0e82ec"
+      },
+      {
+        "nombre": "duracion",
+        "etiqueta": "Duración del video",
+        "tipo": "opcion",
+        "opciones": [
+          "Automática",
+          "15 segundos",
+          "20 segundos",
+          "30 segundos",
+          "45 segundos",
+          "60 segundos"
+        ],
+        "defecto": "Automática"
       },
       {
         "nombre": "musica",
