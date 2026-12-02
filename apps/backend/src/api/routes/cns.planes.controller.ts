@@ -96,7 +96,6 @@ export class CnsPlanesController {
     const redes = await this._prisma.integration.findMany({
       where: { id: { in: body.redes || [] }, organizationId: org.id, deletedAt: null, disabled: false },
     });
-    if (!redes.length) throw new BadRequestException('Elegí al menos una red del cliente');
     const desde = /^\d{4}-\d{2}-\d{2}$/.test(body.desde || '') ? body.desde : new Date().toISOString().slice(0, 10);
     const id = makeId(16);
     const p: Plan = {
@@ -251,7 +250,9 @@ export class CnsPlanesController {
                 ? ctx.imagenes.map((f, i) => `${i + 1}. ${f.originalName || f.name}${f.alt ? ` — ${f.alt}` : ''}`).join('\n')
                 : '(no hay fotos: no uses "remotion-fotos")'
             }\n\n` +
-            `## Redes donde se publica\n${redes.map((r) => `${r.providerIdentifier} (${r.name})`).join(', ')}\n\n` +
+            (redes.length
+              ? `## Redes donde se publica\n${redes.map((r) => `${r.providerIdentifier} (${r.name})`).join(', ')}\n\n`
+              : '## Redes\nTodavía no hay redes conectadas: pensá el contenido para Instagram, Facebook y TikTok en general.\n\n') +
             (op.indicaciones ? `## Indicaciones de este plan\n${op.indicaciones}\n\n` : '') +
             `Armá ${total} piezas entre ${op.desde} y ${hasta} (${op.porSemana} por semana, repartidas en días distintos, en horarios buenos para esas redes).` +
             (op.generarVideos ? '' : ' Esta vez NO se generan videos: todas las piezas tienen que ser "grabar".'),

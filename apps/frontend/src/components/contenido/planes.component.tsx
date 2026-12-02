@@ -201,7 +201,7 @@ export const GenerarPlan: FC<{ onListo: () => void }> = ({ onListo }) => {
           </div>
         ) : (
           <span className="text-[12px] opacity-70">
-            Este cliente no tiene redes conectadas. Conectalas en el calendario y agrupalas bajo su nombre.
+            Este cliente no tiene redes conectadas: el plan se genera igual, sin borradores en el calendario. Cuando las conectes vas a poder publicar las piezas.
           </span>
         )}
       </div>
@@ -235,7 +235,7 @@ export const GenerarPlan: FC<{ onListo: () => void }> = ({ onListo }) => {
         </div>
       )}
       <div>
-        <button className={botonPrincipal} disabled={!!enCurso || !cliente || !redes.length} onClick={empezar}>
+        <button className={botonPrincipal} disabled={!!enCurso || !cliente} onClick={empezar}>
           {enCurso ? 'Generando...' : 'Generar plan'}
         </button>
       </div>
