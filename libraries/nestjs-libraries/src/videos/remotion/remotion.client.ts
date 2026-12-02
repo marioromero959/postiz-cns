@@ -24,7 +24,7 @@ export async function renderCarrusel(props: Record<string, any>, maxMinutos = 6)
     fetch(`${BASE()}/render`, {
       method: 'POST',
       headers: HEADERS(),
-      body: JSON.stringify({ template: 'carrusel', formato: 'vertical', props }),
+      body: JSON.stringify({ template: 'carrusel', formato: 'horizontal', props }),
       signal: AbortSignal.timeout(30000),
     })
   );

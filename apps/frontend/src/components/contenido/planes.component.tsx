@@ -31,7 +31,18 @@ interface Pieza {
   mediaPath?: string | null;
   error?: string | null;
   grupos: string;
+  datos?: string | null;
 }
+
+/** Imágenes de un carrusel (se guardan en `datos.medios` al generarlo). */
+const paginasCarrusel = (p: Pieza): string[] => {
+  try {
+    const m = JSON.parse(p.datos || '{}').medios;
+    return Array.isArray(m) && m.length ? m : p.mediaPath ? [p.mediaPath] : [];
+  } catch {
+    return p.mediaPath ? [p.mediaPath] : [];
+  }
+};
 
 export const campo =
   'w-full bg-newBgColorInner border border-newTableBorder rounded-[8px] text-newTextColor px-[12px] py-[9px] outline-none focus:border-[#0E82EC]';
@@ -387,14 +398,27 @@ export const ListaPiezas: FC<{ soloGrabar?: boolean; version: number }> = ({ sol
             {abiertaEsta && (
               <div className="grid grid-cols-1 lg:grid-cols-[1fr_1fr_180px] gap-[12px]">
                 <div className="flex flex-col gap-[4px]">
-                  <span className="text-[12px] font-[700] opacity-70">{p.formato === 'grabar' ? 'GUION PARA GRABAR' : 'TEXTO DEL VIDEO'}</span>
+                  <span className="text-[12px] font-[700] opacity-70">{p.formato === 'grabar' ? 'GUION PARA GRABAR' : p.formato === 'remotion-carrusel' ? 'TEXTO DEL CARRUSEL' : 'TEXTO DEL VIDEO'}</span>
                   <div className="text-[13px] whitespace-pre-wrap p-[10px] rounded-[8px] bg-newBgColorInner max-h-[320px] overflow-y-auto">{p.guion}</div>
                 </div>
                 <div className="flex flex-col gap-[4px]">
                   <span className="text-[12px] font-[700] opacity-70">LEYENDA (va en los borradores)</span>
                   <div className="text-[13px] whitespace-pre-wrap p-[10px] rounded-[8px] bg-newBgColorInner max-h-[320px] overflow-y-auto">{p.leyenda}</div>
                 </div>
-                {p.mediaPath && <video src={p.mediaPath} controls className="w-full rounded-[8px] bg-black max-h-[320px]" />}
+                {p.formato === 'remotion-carrusel' ? (
+                  <div className="flex flex-col gap-[6px] lg:col-span-3">
+                    <span className="text-[12px] font-[700] opacity-70">CARRUSEL ({paginasCarrusel(p).length} páginas)</span>
+                    <div className="flex gap-[10px] overflow-x-auto pb-[6px]">
+                      {paginasCarrusel(p).map((src, i) => (
+                        <a key={src} href={src} target="_blank" rel="noreferrer" className="shrink-0">
+                          <img src={src} alt={`Página ${i + 1}`} className="h-[170px] w-auto rounded-[8px] border border-newTableBorder" />
+                        </a>
+                      ))}
+                    </div>
+                  </div>
+                ) : (
+                  p.mediaPath && <video src={p.mediaPath} controls className="w-full rounded-[8px] bg-black max-h-[320px]" />
+                )}
               </div>
             )}
           </div>

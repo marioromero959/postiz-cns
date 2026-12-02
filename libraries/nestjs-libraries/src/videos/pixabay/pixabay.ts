@@ -84,8 +84,8 @@ export async function buscarPixabay(
         },
       ];
     }
-    // video: Full HD si existe, si no HD (los de 4K pesan demasiado)
-    const v = h.videos?.medium?.url ? h.videos.medium : h.videos?.small;
+    // video: HD (1280x720, unos 5 MB); el Full HD pesa 4 veces más y el render tarda mucho más, y de fondo no se nota
+    const v = h.videos?.small?.url ? h.videos.small : h.videos?.medium;
     if (!v?.url) return [];
     return [
       {

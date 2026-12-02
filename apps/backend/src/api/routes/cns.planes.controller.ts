@@ -328,7 +328,7 @@ export class CnsPlanesController {
         try {
           // Pixabay: lo que se usa se descarga a nuestro almacenamiento y queda en la biblioteca del cliente
           const traerDePixabay = async (tipo: 'imagen' | 'video', cuantos: number) => {
-            const lista = (await buscarPixabay(tipo, pz.busqueda || '', { orientacion: 'vertical', cantidad: 12 }).catch(() => [])).slice(0, cuantos);
+            const lista = (await buscarPixabay(tipo, pz.busqueda || '', { orientacion: 'horizontal', cantidad: 12 }).catch(() => [])).slice(0, cuantos);
             const traidos: { url: string; seg?: number }[] = [];
             for (const it of lista) {
               try {
@@ -339,6 +339,9 @@ export class CnsPlanesController {
               } catch {}
             }
             return traidos;
+          };
+          const avance = (pr: number) => {
+            p.progreso = Math.max(p.progreso, Math.min(99, 15 + Math.round(((i + Math.min(100, pr) / 100) / piezas.length) * 83)));
           };
           const comunes = { cierre: pz.cierre || 'Escribinos', web: marca?.web || '', acento: marca?.colorAcento, marca: marcaVideo, duracion: op.duracion ? String(op.duracion) : undefined };
           let fotosPlan = (pz.fotos || [])
@@ -367,23 +370,27 @@ export class CnsPlanesController {
               medios.push({ id: g.id, path: g.path });
             }
             media = medios[0];
+            await this._prisma.cnsPieza.update({
+              where: { id: pieza.id },
+              data: { datos: JSON.stringify({ ...pz, medios: medios.map((m) => m.path) }) },
+            });
           } else {
           const video =
             formato === 'remotion-fotos'
-              ? await renderRemotion('fotos-con-texto', 'vertical', {
+              ? await renderRemotion('fotos-con-texto', 'horizontal', {
                   ...comunes,
                   titulo: pz.gancho,
                   fotos: fotosPlan,
                   textos: (pz.textos_fotos || []).join('\n'),
-                })
-              : await renderRemotion('reel-texto', 'vertical', {
+                }, avance)
+              : await renderRemotion('reel-texto', 'horizontal', {
                   ...comunes,
                   gancho: pz.gancho,
                   frases: (pz.frases || []).join('\n'),
                   tema: 'oscuro',
                   fondo: fondoPixabay?.url,
                   fondoSeg: fondoPixabay?.seg,
-                });
+                }, avance);
           const archivo = await this.storage.uploadSimple(video);
           const guardado = await this._mediaService.saveFile(org.id, archivo.split('/').pop()!, archivo, `${pz.titulo} (plan)`);
           await this._mediaService.editMedia(org.id, guardado.id, { customerId: cliente.id });
