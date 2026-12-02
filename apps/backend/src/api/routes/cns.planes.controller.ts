@@ -96,6 +96,8 @@ export class CnsPlanesController {
       indicaciones?: string;
       generarVideos?: boolean;
       duracion?: number;
+      /** ids de las imágenes de la biblioteca del cliente que se usan en los videos (vacío: las últimas del cliente) */
+      imagenes?: string[];
     }
   ) {
     const cliente = await this._prisma.customer.findFirst({
@@ -125,6 +127,7 @@ export class CnsPlanesController {
       indicaciones: String(body.indicaciones || '').slice(0, 1500),
       generarVideos: body.generarVideos !== false && remotionDisponible(),
       duracion: [15, 20, 30, 45, 60].includes(Number(body.duracion)) ? Number(body.duracion) : 0,
+      imagenes: (Array.isArray(body.imagenes) ? body.imagenes : []).map(String).slice(0, 30),
     }).catch((e) => {
       p.estado = 'error';
       p.error = String(e?.message || e).slice(0, 500);
@@ -170,7 +173,7 @@ export class CnsPlanesController {
 
   // ---------------------------------------------------------------------------
 
-  private async contexto(org: Organization, clienteId: string) {
+  private async contexto(org: Organization, clienteId: string, elegidas: string[] = []) {
     const recortar = (notas: { titulo: string; contenido: string }[], maximo: number) => {
       let total = 0;
       const partes: string[] = [];
@@ -198,7 +201,14 @@ export class CnsPlanesController {
       orderBy: { createdAt: 'desc' },
       take: 60,
     });
-    const imagenes = fotos.filter((f) => !/\.(mp4|mov|webm|m4v)$/i.test(f.path)).slice(0, 30);
+    const esImagen = (f: { path: string }) => !/\.(mp4|mov|webm|m4v)$/i.test(f.path);
+    // si se eligieron imágenes de la biblioteca, se usan solo esas (en el orden elegido)
+    const delegidas = elegidas.length
+      ? (await this._prisma.media.findMany({ where: { id: { in: elegidas }, organizationId: org.id, customerId: clienteId, deletedAt: null } }))
+          .filter(esImagen)
+          .sort((a, b) => elegidas.indexOf(a.id) - elegidas.indexOf(b.id))
+      : [];
+    const imagenes = delegidas.length ? delegidas : fotos.filter(esImagen).slice(0, 30);
     return {
       metodo: recortar(metodo, 45000),
       fichas: recortar(delCliente.filter((n) => n.tipo === 'ficha'), 15000),
@@ -213,10 +223,10 @@ export class CnsPlanesController {
     planId: string,
     cliente: { id: string; name: string },
     redes: any[],
-    op: { desde: string; semanas: number; porSemana: number; indicaciones: string; generarVideos: boolean; duracion: number }
+    op: { desde: string; semanas: number; porSemana: number; indicaciones: string; generarVideos: boolean; duracion: number; imagenes: string[] }
   ) {
     const marca = await this._prisma.cnsMarca.findUnique({ where: { customerId: cliente.id } });
-    const ctx = await this.contexto(org, cliente.id);
+    const ctx = await this.contexto(org, cliente.id, op.imagenes);
     const total = op.semanas * op.porSemana;
     const hasta = new Date(new Date(op.desde + 'T12:00:00Z').getTime() + (op.semanas * 7 - 1) * 86400000)
       .toISOString()

@@ -104,6 +104,20 @@ export const GenerarPlan: FC<{ onListo: () => void }> = ({ onListo }) => {
   const [videos, setVideos] = useState(true);
   const [duracion, setDuracion] = useState(0);
   const [indicaciones, setIndicaciones] = useState('');
+  const [elegidas, setElegidas] = useState<string[]>([]);
+  const { data: biblioteca } = useSWR<{ id: string; path: string; name: string; alt?: string | null; originalName?: string | null }[]>(
+    cliente ? `plan-imagenes-${cliente}` : null,
+    async () => {
+      const todas: any[] = [];
+      for (let pagina = 1; pagina <= 6; pagina++) {
+        const j = await (await fetch(`/media?page=${pagina}&cliente=${cliente}`)).json().catch(() => ({}));
+        todas.push(...(j?.results || []));
+        if (!j?.pages || pagina >= j.pages) break;
+      }
+      return todas.filter((m) => !/\.(mp4|mov|webm|m4v)(\?|$)/i.test(m.path));
+    }
+  );
+  useEffect(() => setElegidas([]), [cliente]);
   const [plan, setPlan] = useState<{ id: string; estado?: string; etapa?: string; progreso?: number; error?: string; piezas?: number; videos?: number } | null>(null);
   const listaClientes = Array.isArray(clientes) ? clientes : [];
   const redesCliente = useMemo(() => (cuentas?.cuentas || []).find((c) => c.id === cliente)?.redes || [], [cuentas, cliente]);
@@ -150,7 +164,7 @@ export const GenerarPlan: FC<{ onListo: () => void }> = ({ onListo }) => {
   const empezar = async () => {
     const r = await fetch('/cns/planes', {
       method: 'POST',
-      body: JSON.stringify({ cliente, redes, desde, semanas, porSemana, generarVideos: videos, duracion, indicaciones }),
+      body: JSON.stringify({ cliente, redes, desde, semanas, porSemana, generarVideos: videos, duracion, indicaciones, imagenes: elegidas }),
     });
     const j = await r.json().catch(() => ({}));
     if (!r.ok || !j?.id) {
@@ -206,6 +220,47 @@ export const GenerarPlan: FC<{ onListo: () => void }> = ({ onListo }) => {
             ))}
           </select>
         </label>
+      </div>
+      <div className="flex flex-col gap-[8px]">
+        <div className="flex items-center justify-between gap-[10px] flex-wrap">
+          <span className="text-[14px]">Imágenes de la biblioteca para los videos</span>
+          {elegidas.length > 0 && (
+            <button type="button" className="text-[12px] underline opacity-80" onClick={() => setElegidas([])} disabled={!!enCurso}>
+              Quitar selección ({elegidas.length})
+            </button>
+          )}
+        </div>
+        {biblioteca && biblioteca.length > 0 ? (
+          <div className="grid grid-cols-4 sm:grid-cols-6 md:grid-cols-8 gap-[6px] max-h-[220px] overflow-y-auto pe-[4px]">
+            {biblioteca.map((m) => {
+              const orden = elegidas.indexOf(m.id);
+              return (
+                <button
+                  key={m.id}
+                  type="button"
+                  disabled={!!enCurso}
+                  title={m.originalName || m.name}
+                  onClick={() => setElegidas(orden >= 0 ? elegidas.filter((x) => x !== m.id) : elegidas.length < 30 ? [...elegidas, m.id] : elegidas)}
+                  className={`relative aspect-square rounded-[6px] overflow-hidden border-2 ${orden >= 0 ? 'border-[#0E82EC]' : 'border-transparent'}`}
+                >
+                  <img src={m.path} alt={m.alt || ''} className="w-full h-full object-cover" loading="lazy" />
+                  {orden >= 0 && (
+                    <span className="absolute top-[3px] start-[3px] min-w-[18px] h-[18px] px-[4px] rounded-full bg-[#0E82EC] text-white text-[11px] flex items-center justify-center">
+                      {orden + 1}
+                    </span>
+                  )}
+                </button>
+              );
+            })}
+          </div>
+        ) : (
+          <span className="text-[12px] opacity-70">Este cliente no tiene imágenes en la biblioteca todavía.</span>
+        )}
+        <span className="text-[12px] opacity-70">
+          {elegidas.length
+            ? `Los videos usan solo estas ${elegidas.length} imágenes, en el orden en que las marcaste.`
+            : 'Sin elegir, la IA usa las últimas imágenes del cliente (y fotos de stock si faltan).'}
+        </span>
       </div>
       <div className="flex flex-col gap-[6px]">
         <span className="text-[14px]">Redes</span>
