@@ -1,5 +1,5 @@
 import React from 'react';
-import { AbsoluteFill, Audio, CalculateMetadataFunction, Sequence, Video } from 'remotion';
+import { AbsoluteFill, Audio, CalculateMetadataFunction, Loop, OffthreadVideo, Sequence } from 'remotion';
 import {
   CUERPO,
   Cierre,
@@ -34,6 +34,8 @@ export type ReelTextoProps = {
   duracion?: number | string;
   /** Video de fondo (https). Con fondo, el texto va en claro sobre una capa oscura. */
   fondo?: string;
+  /** Segundos que dura el video de fondo (para repetirlo si el reel es más largo). */
+  fondoSeg?: number | string;
   /** Locución generada por el servicio de render (una por escena; null = esa escena va sin voz). */
   vozLineas?: ({ url: string; seg: number } | null)[];
   voz?: string;
@@ -132,7 +134,9 @@ export const ReelTexto: React.FC<ReelTextoProps> = (props) => {
       <Fuentes marca={props.marca} />
       {conFondo && (
         <AbsoluteFill>
-          <Video src={props.fondo!} muted loop style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+          <Loop durationInFrames={Math.max(FPS * 3, Math.round((Number(props.fondoSeg) || 10) * FPS))}>
+            <OffthreadVideo src={props.fondo!} muted style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+          </Loop>
           <AbsoluteFill style={{ background: 'rgba(8,12,24,0.62)' }} />
         </AbsoluteFill>
       )}

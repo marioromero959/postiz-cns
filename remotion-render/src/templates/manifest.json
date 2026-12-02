@@ -47,6 +47,12 @@
         "defecto": ""
       },
       {
+        "nombre": "fondoSeg",
+        "etiqueta": "Duración del video de fondo en segundos (si hace falta repetirlo)",
+        "tipo": "texto",
+        "defecto": ""
+      },
+      {
         "nombre": "acento",
         "etiqueta": "Color de acento",
         "tipo": "color",

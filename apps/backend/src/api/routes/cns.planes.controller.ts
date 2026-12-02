@@ -323,13 +323,13 @@ export class CnsPlanesController {
           // Pixabay: lo que se usa se descarga a nuestro almacenamiento y queda en la biblioteca del cliente
           const traerDePixabay = async (tipo: 'imagen' | 'video', cuantos: number) => {
             const lista = (await buscarPixabay(tipo, pz.busqueda || '', { orientacion: 'vertical', cantidad: 12 }).catch(() => [])).slice(0, cuantos);
-            const traidos: string[] = [];
+            const traidos: { url: string; seg?: number }[] = [];
             for (const it of lista) {
               try {
                 const archivo = await this.storage.uploadSimple(it.url);
                 const g = await this._mediaService.saveFile(org.id, archivo.split('/').pop()!, archivo, `Pixabay · ${it.tags}`.slice(0, 120));
                 await this._mediaService.editMedia(org.id, g.id, { customerId: cliente.id });
-                traidos.push(urlInternaMedio(g.path)!);
+                traidos.push({ url: urlInternaMedio(g.path)!, seg: it.duracion });
               } catch {}
             }
             return traidos;
@@ -341,7 +341,7 @@ export class CnsPlanesController {
             .slice(0, 6)
             .map((f) => urlInternaMedio(f!.path));
           if (formato === 'remotion-fotos' && fotosPlan.length < 2 && hayStock) {
-            fotosPlan = await traerDePixabay('imagen', 4);
+            fotosPlan = (await traerDePixabay('imagen', 4)).map((x) => x.url);
             if (fotosPlan.length < 2) throw new Error('No se encontraron fotos en Pixabay para este tema');
           }
           const fondoPixabay = formato === 'remotion-texto' && hayStock ? (await traerDePixabay('video', 1))[0] : undefined;
@@ -358,7 +358,8 @@ export class CnsPlanesController {
                   gancho: pz.gancho,
                   frases: (pz.frases || []).join('\n'),
                   tema: 'oscuro',
-                  fondo: fondoPixabay,
+                  fondo: fondoPixabay?.url,
+                  fondoSeg: fondoPixabay?.seg,
                 });
           const archivo = await this.storage.uploadSimple(video);
           const guardado = await this._mediaService.saveFile(org.id, archivo.split('/').pop()!, archivo, `${pz.titulo} (plan)`);
