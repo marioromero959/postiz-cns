@@ -224,5 +224,67 @@
         "defecto": "Medio"
       }
     ]
+  },
+  {
+    "id": "carrusel",
+    "titulo": "Carrusel (CNS)",
+    "salida": "imagenes",
+    "descripcion": "Carrusel de Instagram/Facebook: portada, una página por idea y cierre. Sale como imágenes 1080x1350 con la marca del cliente.",
+    "campos": [
+      {
+        "nombre": "titulo",
+        "etiqueta": "Título de la portada",
+        "tipo": "texto",
+        "requerido": true,
+        "ejemplo": "3 señales de que tu negocio necesita automatizar"
+      },
+      {
+        "nombre": "subtitulo",
+        "etiqueta": "Subtítulo de la portada (opcional)",
+        "tipo": "texto"
+      },
+      {
+        "nombre": "paginas",
+        "etiqueta": "Páginas (una por línea: título | texto corto). De 2 a 8",
+        "tipo": "lineas",
+        "maximo": 8,
+        "requerido": true,
+        "ejemplo": "Anotás los turnos en papel | Se pisan los horarios y nadie avisa cuando cancela"
+      },
+      {
+        "nombre": "fotos",
+        "etiqueta": "Fotos de fondo (opcional, hasta 6)",
+        "tipo": "imagenes",
+        "maximo": 6
+      },
+      {
+        "nombre": "cierre",
+        "etiqueta": "Cierre (llamado a la acción)",
+        "tipo": "texto",
+        "defecto": "Escribinos y lo armamos"
+      },
+      {
+        "nombre": "web",
+        "etiqueta": "Web o usuario que aparece al final",
+        "tipo": "texto",
+        "defecto": "codigonortesoluciones.com"
+      },
+      {
+        "nombre": "tema",
+        "etiqueta": "Fondo",
+        "tipo": "opcion",
+        "opciones": [
+          "claro",
+          "oscuro"
+        ],
+        "defecto": "oscuro"
+      },
+      {
+        "nombre": "acento",
+        "etiqueta": "Color de acento",
+        "tipo": "color",
+        "defecto": "#0e82ec"
+      }
+    ]
   }
 ]

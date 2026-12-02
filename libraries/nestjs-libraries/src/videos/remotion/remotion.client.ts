@@ -18,6 +18,41 @@ export const urlInternaMedio = (url?: string | null) => {
   return publico && url.startsWith(publico + '/uploads/') ? interno + url.slice(publico.length) : url;
 };
 
+/** Renderiza un carrusel y devuelve una imagen (data URL) por página. */
+export async function renderCarrusel(props: Record<string, any>, maxMinutos = 6): Promise<string[]> {
+  const inicio = await conReintentos(() =>
+    fetch(`${BASE()}/render`, {
+      method: 'POST',
+      headers: HEADERS(),
+      body: JSON.stringify({ template: 'carrusel', formato: 'vertical', props }),
+      signal: AbortSignal.timeout(30000),
+    })
+  );
+  const { id, error } = await inicio.json().catch(() => ({} as any));
+  if (!inicio.ok || !id) throw new Error(error || `remotion-render ${inicio.status}`);
+  const fallos = { n: 0 };
+  for (let intento = 0; intento < maxMinutos * 15; intento++) {
+    await timer(4000);
+    const estado = await estadoTolerante(
+      () => fetch(`${BASE()}/render/${id}`, { headers: HEADERS(), signal: AbortSignal.timeout(15000) }),
+      fallos
+    );
+    if (!estado) continue;
+    if (estado?.estado === 'error') throw new Error(`El render falló: ${estado.error || 'sin detalle'}`);
+    if (estado?.estado === 'listo') {
+      const paginas: string[] = [];
+      for (const nombre of (estado.archivos || []) as string[]) {
+        const img = await conReintentos(() => fetch(`${BASE()}/files/${nombre}`, { signal: AbortSignal.timeout(60000) }));
+        if (!img.ok) throw new Error(`No se pudo descargar la página (${img.status})`);
+        paginas.push(`data:image/png;base64,${Buffer.from(await img.arrayBuffer()).toString('base64')}`);
+      }
+      if (!paginas.length) throw new Error('El carrusel salió vacío');
+      return paginas;
+    }
+  }
+  throw new Error('El render del carrusel tardó demasiado');
+}
+
 /** Renderiza una plantilla y devuelve el video como data URL (el servicio no es público). */
 export async function renderRemotion(
   template: string,

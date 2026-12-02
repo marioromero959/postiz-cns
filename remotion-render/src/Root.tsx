@@ -3,6 +3,7 @@ import { Composition } from 'remotion';
 import { ReelTexto, ReelTextoProps, calcularReelTexto } from './templates/ReelTexto';
 import { FotosConTexto, FotosConTextoProps, calcularFotosConTexto } from './templates/FotosConTexto';
 import { TAMANOS } from './templates/brand';
+import { Carrusel, CarruselPaginaProps, ALTO, ANCHO, calcularCarrusel } from './templates/Carrusel';
 import { Edicion, EdicionProps, calcularEdicion } from './templates/Edicion';
 
 // Ejemplos para ver las plantillas en Remotion Studio (npm run studio). Postiz manda sus propios datos.
@@ -39,8 +40,27 @@ const fotosEjemplo: FotosConTextoProps = {
   acento: '#0e82ec',
 };
 
+const carruselEjemplo: CarruselPaginaProps = {
+  tipo: 'contenido',
+  n: 2,
+  total: 5,
+  titulo: 'Anotás los turnos en papel',
+  texto: 'Se pisan los horarios y nadie avisa cuando cancela',
+  acento: '#0e82ec',
+};
+
 export const RemotionRoot: React.FC = () => (
   <>
+    <Composition
+      id="carrusel"
+      component={Carrusel}
+      defaultProps={carruselEjemplo}
+      calculateMetadata={calcularCarrusel}
+      durationInFrames={1}
+      fps={30}
+      width={ANCHO}
+      height={ALTO}
+    />
     <Composition
       id="reel-texto"
       component={ReelTexto}

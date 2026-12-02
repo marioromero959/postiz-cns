@@ -10,7 +10,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { createReadStream, existsSync, mkdirSync, readFileSync, readdirSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { renderMedia, selectComposition } from '@remotion/renderer';
+import { renderMedia, renderStill, selectComposition } from '@remotion/renderer';
 
 const aqui = dirname(fileURLToPath(import.meta.url));
 const SERVE_URL = process.env.BUNDLE_DIR || join(aqui, '..', 'build');
@@ -137,6 +137,42 @@ const prepararVoz = async (template, inputProps) => {
   }
 };
 
+// ── Carrusel: una imagen por página ──
+const paginasDeCarrusel = (p) => {
+  const lista = lineasDe(p.paginas, 8).map((l) => {
+    const [titulo, ...resto] = l.split('|');
+    return { titulo: titulo.trim(), texto: resto.join('|').trim() };
+  });
+  const fotos = (Array.isArray(p.fotos) ? p.fotos : []).map((f) => (typeof f === 'string' ? f : f?.path)).filter((u) => /^https?:\/\//.test(u || ''));
+  const total = lista.length + 2;
+  const comunes = { acento: p.acento, tema: p.tema, marca: p.marca };
+  return [
+    { ...comunes, tipo: 'portada', n: 1, total, titulo: p.titulo || '', texto: p.subtitulo || '', foto: fotos[0] || '' },
+    ...lista.map((x, i) => ({ ...comunes, tipo: 'contenido', n: i + 2, total, titulo: x.titulo, texto: x.texto, foto: fotos[i + 1] || '' })),
+    { ...comunes, tipo: 'cierre', n: total, total, titulo: p.titulo || '', texto: '', cierre: p.cierre || '', web: p.web || '' },
+  ];
+};
+
+const renderizarCarrusel = async (id, inputProps, t) => {
+  const paginas = paginasDeCarrusel(inputProps);
+  t.archivos = [];
+  for (const [i, pagina] of paginas.entries()) {
+    const composition = await selectComposition({ serveUrl: SERVE_URL, id: 'carrusel', inputProps: pagina });
+    const nombre = id + '-' + (i + 1) + '.png';
+    await renderStill({
+      composition,
+      serveUrl: SERVE_URL,
+      output: join(SALIDA, nombre),
+      inputProps: pagina,
+      imageFormat: 'png',
+      chromiumOptions: { gl: 'swiftshader' },
+      timeoutInMilliseconds: 60000,
+    });
+    t.archivos.push(nombre);
+    t.progreso = Math.round(((i + 1) / paginas.length) * 100);
+  }
+};
+
 const procesarCola = async () => {
   if (ocupado) return;
   const siguiente = cola.shift();
@@ -147,6 +183,13 @@ const procesarCola = async () => {
   t.estado = 'renderizando';
   const inicio = Date.now();
   try {
+    if (template === 'carrusel') {
+      await renderizarCarrusel(id, inputProps, t);
+      t.estado = 'listo';
+      t.progreso = 100;
+      console.log('[render] ' + id + ' carrusel listo con ' + t.archivos.length + ' páginas en ' + Math.round((Date.now() - inicio) / 1000) + ' s');
+      return;
+    }
     await prepararVoz(template, inputProps);
     const composition = await selectComposition({ serveUrl: SERVE_URL, id: template, inputProps });
     await renderMedia({
@@ -206,6 +249,14 @@ const servidor = http.createServer(async (req, res) => {
       return createReadStream(p).pipe(res);
     }
 
+    const imagenPagina = /^\/files\/([0-9a-f-]{36}-\d{1,2}\.png)$/.exec(ruta);
+    if (req.method === 'GET' && imagenPagina) {
+      const p = join(SALIDA, imagenPagina[1]);
+      if (!existsSync(p)) return json(res, 404, { error: 'No existe' });
+      res.writeHead(200, { 'Content-Type': 'image/png', 'Content-Length': statSync(p).size });
+      return createReadStream(p).pipe(res);
+    }
+
     const archivo = /^\/files\/([0-9a-f-]{36})\.mp4$/.exec(ruta);
     if (req.method === 'GET' && archivo) {
       const p = join(SALIDA, `${archivo[1]}.mp4`);
@@ -255,7 +306,7 @@ const servidor = http.createServer(async (req, res) => {
 
     if (req.headers['x-render-token'] !== TOKEN) return json(res, 401, { error: 'No autorizado' });
 
-    if (req.method === 'GET' && ruta === '/templates') return json(res, 200, { templates: MANIFIESTO });
+    if (req.method === 'GET' && ruta === '/templates') return json(res, 200, { templates: MANIFIESTO.filter((m) => m.salida !== 'imagenes') });
 
     if (req.method === 'POST' && ruta === '/render') {
       const body = await leerCuerpo(req);
@@ -281,7 +332,7 @@ const servidor = http.createServer(async (req, res) => {
     if (req.method === 'GET' && estado) {
       const t = trabajos.get(estado[1]);
       if (!t) return json(res, 404, { error: 'No existe' });
-      return json(res, 200, { estado: t.estado, progreso: t.progreso, error: t.error });
+      return json(res, 200, { estado: t.estado, progreso: t.progreso, error: t.error, archivos: t.archivos });
     }
 
     return json(res, 404, { error: 'No existe' });

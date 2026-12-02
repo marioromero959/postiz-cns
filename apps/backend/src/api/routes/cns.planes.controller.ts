@@ -19,6 +19,7 @@ import { MediaService } from '@gitroom/nestjs-libraries/database/prisma/media/me
 import { PostsService } from '@gitroom/nestjs-libraries/database/prisma/posts/posts.service';
 import { UploadFactory } from '@gitroom/nestjs-libraries/upload/upload.factory';
 import { makeId } from '@gitroom/nestjs-libraries/services/make.is';
+import { renderCarrusel } from '@gitroom/nestjs-libraries/videos/remotion/remotion.client';
 import { buscarPixabay, pixabayActivo } from '@gitroom/nestjs-libraries/videos/pixabay/pixabay';
 import { openAiSdkOptions } from '@gitroom/nestjs-libraries/openai/openai.config';
 import {
@@ -54,11 +55,13 @@ interface PiezaIA {
   hora?: string;
   titulo: string;
   objetivo?: string;
-  formato: 'remotion-texto' | 'remotion-fotos' | 'grabar';
+  formato: 'remotion-texto' | 'remotion-fotos' | 'remotion-carrusel' | 'grabar';
   gancho: string;
   frases?: string[];
   fotos?: number[];
   textos_fotos?: string[];
+  /** Carrusel: una página por idea (el gancho es la portada). */
+  paginas?: { titulo: string; texto?: string }[];
   /** Qué buscar en Pixabay (2 o 3 palabras en español) para un video de fondo o fotos de stock. */
   busqueda?: string;
   cierre?: string;
@@ -235,6 +238,7 @@ export class CnsPlanesController {
             'Para cada pieza elegí el formato:\n' +
             '- "remotion-texto": un reel de texto animado (gancho + 3 a 6 frases cortas + cierre). Para tips, listas, mitos, preguntas, frases, promociones.\n' +
             '- "remotion-fotos": fotos del cliente con un texto en cada una (solo si hay fotos en su biblioteca; indicá los números de las fotos).\n' +
+            '- "remotion-carrusel": un carrusel de imágenes (portada con el gancho, de 3 a 6 páginas con una idea cada una y cierre). Para guías, listas, pasos, comparaciones, mitos y datos para guardar. En "paginas" va {"titulo": máximo 4 palabras, "texto": una frase de máximo 14 palabras}.\n' +
             '- "grabar": necesita a una persona en cámara (opinión, historia, detrás de escena, demo). Escribí el guion para grabar segundo a segundo ' +
             '(gancho A y B, qué se dice, qué se muestra, texto en pantalla, CTA).\n' +
             (pixabayActivo()
@@ -242,7 +246,7 @@ export class CnsPlanesController {
               : '') +
             'Preferí remotion cuando la pieza funcione sin persona; usá "grabar" cuando la cara y la voz sean la clave.\n\n' +
             'Respondé SOLO un JSON: {"piezas": [{"fecha": "YYYY-MM-DD", "hora": "HH:MM", "titulo": "...", "objetivo": "conocer|confiar|consultar", ' +
-            '"formato": "remotion-texto|remotion-fotos|grabar", "gancho": "...", "frases": ["..."], "fotos": [1,2,3], "textos_fotos": ["..."], ' +
+            '"formato": "remotion-texto|remotion-fotos|remotion-carrusel|grabar", "gancho": "...", "frases": ["..."], "fotos": [1,2,3], "textos_fotos": ["..."], "paginas": [{"titulo": "...", "texto": "..."}], ' +
             '"busqueda": "...", "cierre": "...", "guion": "...", "leyenda": "texto para publicar con el video, con CTA y hashtags si corresponde"}]}. ' +
             'Las frases y textos en pantalla: cortas (máximo 8 palabras), sin emojis.',
         },
@@ -295,7 +299,8 @@ export class CnsPlanesController {
       let formato = pz.formato;
       const hayStock = pixabayActivo() && !!pz.busqueda?.trim();
       if (formato === 'remotion-fotos' && !hayStock && (ctx.imagenes.length < 2 || !(pz.fotos || []).length)) formato = 'remotion-texto';
-      if (!op.generarVideos && formato !== 'grabar') formato = 'grabar';
+      if (formato === 'remotion-carrusel' && (pz.paginas || []).length < 2) formato = 'remotion-texto';
+      if (!op.generarVideos && formato !== 'grabar' && formato !== 'remotion-carrusel') formato = 'grabar';
 
       const pieza = await this._prisma.cnsPieza.create({
         data: {
@@ -310,7 +315,7 @@ export class CnsPlanesController {
           guion:
             formato === 'grabar'
               ? String(pz.guion || '')
-              : [pz.gancho, ...(pz.frases || pz.textos_fotos || []), pz.cierre].filter(Boolean).join('\n'),
+              : [pz.gancho, ...(pz.frases || pz.textos_fotos || (pz.paginas || []).map((x) => `${x.titulo}: ${x.texto || ''}`)), pz.cierre].filter(Boolean).join('\n'),
           leyenda: String(pz.leyenda || ''),
           datos: JSON.stringify(pz),
           redes: JSON.stringify(redes.map((r) => r.id)),
@@ -318,6 +323,7 @@ export class CnsPlanesController {
       });
 
       let media: { id: string; path: string } | null = null;
+      const medios: { id: string; path: string }[] = [];
       if (formato !== 'grabar') {
         try {
           // Pixabay: lo que se usa se descarga a nuestro almacenamiento y queda en la biblioteca del cliente
@@ -345,6 +351,23 @@ export class CnsPlanesController {
             if (fotosPlan.length < 2) throw new Error('No se encontraron fotos en Pixabay para este tema');
           }
           const fondoPixabay = formato === 'remotion-texto' && hayStock ? (await traerDePixabay('video', 1))[0] : undefined;
+          if (formato === 'remotion-carrusel') {
+            const fotosFondo = fotosPlan.length ? fotosPlan : hayStock ? (await traerDePixabay('imagen', 3)).map((x) => x.url) : [];
+            const imagenes = await renderCarrusel({
+              ...comunes,
+              titulo: pz.gancho,
+              paginas: (pz.paginas || []).slice(0, 8).map((x) => `${x.titulo} | ${x.texto || ''}`).join('\n'),
+              fotos: fotosFondo,
+              tema: 'oscuro',
+            });
+            for (const [n, img] of imagenes.entries()) {
+              const archivo = await this.storage.uploadSimple(img);
+              const g = await this._mediaService.saveFile(org.id, archivo.split('/').pop()!, archivo, `${pz.titulo} (carrusel ${n + 1})`.slice(0, 120));
+              await this._mediaService.editMedia(org.id, g.id, { customerId: cliente.id });
+              medios.push({ id: g.id, path: g.path });
+            }
+            media = medios[0];
+          } else {
           const video =
             formato === 'remotion-fotos'
               ? await renderRemotion('fotos-con-texto', 'vertical', {
@@ -366,6 +389,7 @@ export class CnsPlanesController {
           await this._mediaService.editMedia(org.id, guardado.id, { customerId: cliente.id });
           media = { id: guardado.id, path: guardado.path };
           p.videos++;
+          }
         } catch (e: any) {
           await this._prisma.cnsPieza.update({
             where: { id: pieza.id },
@@ -394,7 +418,7 @@ export class CnsPlanesController {
                     content: pz.leyenda || pz.titulo,
                     id: makeId(10),
                     delay: 0,
-                    image: media ? [{ id: media.id, path: media.path }] : [],
+                    image: medios.length ? medios.map((m) => ({ id: m.id, path: m.path })) : media ? [{ id: media.id, path: media.path }] : [],
                   } as any,
                 ],
               },
