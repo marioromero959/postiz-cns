@@ -47,6 +47,20 @@
         "defecto": "#0e82ec"
       },
       {
+        "nombre": "voz",
+        "etiqueta": "Locución en español (ElevenLabs)",
+        "tipo": "opcion",
+        "opciones": [
+          "Aleatoria (argentina)",
+          "Sin voz",
+          "Martina",
+          "Paul",
+          "Juan",
+          "Reynaldo"
+        ],
+        "defecto": "Aleatoria (argentina)"
+      },
+      {
         "nombre": "duracion",
         "etiqueta": "Duración del video",
         "tipo": "opcion",
@@ -136,6 +150,20 @@
         "etiqueta": "Color de acento",
         "tipo": "color",
         "defecto": "#0e82ec"
+      },
+      {
+        "nombre": "voz",
+        "etiqueta": "Locución en español (ElevenLabs)",
+        "tipo": "opcion",
+        "opciones": [
+          "Aleatoria (argentina)",
+          "Sin voz",
+          "Martina",
+          "Paul",
+          "Juan",
+          "Reynaldo"
+        ],
+        "defecto": "Aleatoria (argentina)"
       },
       {
         "nombre": "duracion",

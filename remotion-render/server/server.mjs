@@ -6,8 +6,8 @@
 //   GET  /files/:id.mp4          -> el video terminado (se borra a las 3 horas)
 // Todo menos /health y /files pide el header x-render-token (RENDER_TOKEN). Los archivos usan un id aleatorio.
 import http from 'node:http';
-import { randomUUID } from 'node:crypto';
-import { createReadStream, existsSync, mkdirSync, readFileSync, readdirSync, statSync, unlinkSync } from 'node:fs';
+import { createHash, randomUUID } from 'node:crypto';
+import { createReadStream, existsSync, mkdirSync, readFileSync, readdirSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { renderMedia, selectComposition } from '@remotion/renderer';
@@ -74,6 +74,69 @@ const armarProps = (plantilla, formato, props) => {
   return salida;
 };
 
+// ── Locución con ElevenLabs (solo español, voces argentinas) ──
+// Modelo más barato (flash: 0,5 crédito por carácter) y caché por texto+voz: el mismo texto no se vuelve a cobrar.
+const ELEVEN_KEY = process.env.ELEVENLABS_API_KEY || process.env.ELEVENSLABS_API_KEY || '';
+const VOCES = {
+  Martina: 'oq8K6jJPiW08295EbH2y',
+  Paul: 'dChy4ih9MLx375Se3g65',
+  Juan: 'CzkPDbeaChfMe9viILX7',
+  Reynaldo: 'MY8TS35U6LtDduDuWErc',
+};
+const lineasDe = (v, max) =>
+  (Array.isArray(v) ? v.map(String) : String(v ?? '').split('\n')).map((l) => l.trim()).filter(Boolean).slice(0, max);
+
+const textosDeVoz = (template, p) => {
+  if (template === 'reel-texto') return [p.gancho, ...lineasDe(p.frases, 6), p.cierre];
+  if (template === 'fotos-con-texto') {
+    const n = Math.max(
+      1,
+      (Array.isArray(p.fotos) ? p.fotos : []).map((f) => (typeof f === 'string' ? f : f?.path)).filter((u) => /^https?:\/\//.test(u || '')).slice(0, 6).length
+    );
+    const textos = lineasDe(p.textos, 6);
+    return [p.titulo, ...Array.from({ length: n }, (_, i) => textos[i] || ''), p.cierre];
+  }
+  return null;
+};
+
+const prepararVoz = async (template, inputProps) => {
+  const eleccion = String(inputProps.voz || '').trim();
+  if (!ELEVEN_KEY || /^sin voz$/i.test(eleccion)) return;
+  const textos = textosDeVoz(template, inputProps);
+  if (!textos) return;
+  // una voz por video: la elegida o una argentina al azar
+  const ids = Object.values(VOCES);
+  const voz = VOCES[eleccion] || ids[Math.floor(Math.random() * ids.length)];
+  try {
+    const lineas = [];
+    for (const texto of textos) {
+      const limpio = String(texto || '').replace(/\s+/g, ' ').trim().slice(0, 400);
+      if (!limpio) {
+        lineas.push(null);
+        continue;
+      }
+      const nombre = 'voz-' + createHash('sha1').update(voz + '|' + limpio).digest('hex') + '.mp3';
+      const ruta = join(SALIDA, nombre);
+      if (!existsSync(ruta)) {
+        const r = await fetch('https://api.elevenlabs.io/v1/text-to-speech/' + voz + '?output_format=mp3_44100_128', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'xi-api-key': ELEVEN_KEY },
+          body: JSON.stringify({ text: limpio, model_id: 'eleven_flash_v2_5', language_code: 'es' }),
+          signal: AbortSignal.timeout(45000),
+        });
+        if (!r.ok) throw new Error('ElevenLabs ' + r.status);
+        writeFileSync(ruta, Buffer.from(await r.arrayBuffer()));
+      }
+      // mp3 de 128 kbps: segundos = bytes * 8 / 128000
+      lineas.push({ url: 'http://127.0.0.1:' + PUERTO + '/audio/' + nombre, seg: Math.round(((statSync(ruta).size * 8) / 128000) * 100) / 100 });
+    }
+    if (lineas.some(Boolean)) inputProps.vozLineas = lineas;
+  } catch (e) {
+    // sin voz el video sale igual (con música)
+    console.error('[voz] no se pudo generar la locución:', String(e?.message || e));
+  }
+};
+
 const procesarCola = async () => {
   if (ocupado) return;
   const siguiente = cola.shift();
@@ -84,6 +147,7 @@ const procesarCola = async () => {
   t.estado = 'renderizando';
   const inicio = Date.now();
   try {
+    await prepararVoz(template, inputProps);
     const composition = await selectComposition({ serveUrl: SERVE_URL, id: template, inputProps });
     await renderMedia({
       composition,
@@ -133,6 +197,14 @@ const servidor = http.createServer(async (req, res) => {
     const ruta = url.pathname;
 
     if (req.method === 'GET' && ruta === '/health') return json(res, 200, { ok: true });
+
+    const audioVoz = /^\/audio\/(voz-[0-9a-f]{40}\.mp3)$/.exec(ruta);
+    if (req.method === 'GET' && audioVoz) {
+      const p = join(SALIDA, audioVoz[1]);
+      if (!existsSync(p)) return json(res, 404, { error: 'No existe' });
+      res.writeHead(200, { 'Content-Type': 'audio/mpeg', 'Content-Length': statSync(p).size });
+      return createReadStream(p).pipe(res);
+    }
 
     const archivo = /^\/files\/([0-9a-f-]{36})\.mp4$/.exec(ruta);
     if (req.method === 'GET' && archivo) {

@@ -1,6 +1,7 @@
 import React from 'react';
 import {
   AbsoluteFill,
+  Audio,
   CalculateMetadataFunction,
   Img,
   interpolate,
@@ -38,6 +39,9 @@ export type FotosConTextoProps = {
   volumenMusica?: string;
   /** Segundos que debe durar el video (opcional: si no, dura lo que piden las fotos). */
   duracion?: number | string;
+  /** Locución generada por el servicio de render (una por escena; null = esa escena va sin voz). */
+  vozLineas?: ({ url: string; seg: number } | null)[];
+  voz?: string;
 };
 
 const DUR_TITULO = 60;
@@ -51,7 +55,16 @@ const tiempos = (p: FotosConTextoProps) => {
   const base = DUR_TITULO + n * (DUR_FOTO - SOLAPE) + DUR_CIERRE - SOLAPE;
   const objetivo = Math.round(parseInt(String(p.duracion), 10) * FPS);
   const k = objetivo >= FPS * 5 ? Math.min(4, Math.max(0.4, objetivo / base)) : 1;
-  return { n, titulo: Math.round(DUR_TITULO * k), foto: Math.max(24, Math.round(DUR_FOTO * k)), cierre: Math.round(DUR_CIERRE * k) };
+  // Con locución: cada parte dura al menos lo que dura su audio (más una pausa); las fotos comparten el largo de la más larga
+  const frames = (i: number) => Math.ceil((p.vozLineas?.[i]?.seg || 0) * FPS) + 12;
+  const fotosVoz = Array.from({ length: n }, (_, i) => (p.vozLineas?.[1 + i] ? frames(1 + i) : 0));
+  const conVoz = (i: number) => (p.vozLineas?.[i] ? frames(i) : 0);
+  return {
+    n,
+    titulo: Math.max(Math.round(DUR_TITULO * k), conVoz(0)),
+    foto: Math.max(24, Math.round(DUR_FOTO * k), ...fotosVoz),
+    cierre: Math.max(Math.round(DUR_CIERRE * k), conVoz(n + 1)),
+  };
 };
 
 const urlsFotos = (fotos: FotosConTextoProps['fotos']) =>
@@ -146,18 +159,21 @@ export const FotosConTexto: React.FC<FotosConTextoProps> = (props) => {
   return (
     <AbsoluteFill style={{ background: color.fondo }}>
       <Fuentes marca={props.marca} />
-      <MusicaDeFondo eleccion={props.musica} volumen={props.volumenMusica} semilla={props.titulo || ''} />
+      <MusicaDeFondo eleccion={props.musica} volumen={props.vozLineas?.some(Boolean) ? 'Bajo' : props.volumenMusica} semilla={props.titulo || ''} />
       <Sequence durationInFrames={t.titulo}>
+        {props.vozLineas?.[0] && <Audio src={props.vozLineas[0].url} />}
         <Escena dur={t.titulo}>
           <Titulo texto={props.titulo || ''} color={color} nombre={props.marca?.nombre} />
         </Escena>
       </Sequence>
       {fotos.map((url, i) => (
         <Sequence key={i} from={t.titulo - SOLAPE + i * (t.foto - SOLAPE)} durationInFrames={t.foto}>
+          {props.vozLineas?.[1 + i] && <Audio src={props.vozLineas[1 + i]!.url} />}
           <Foto url={url} texto={textos[i]} indice={i} acento={color.acento} dur={t.foto} />
         </Sequence>
       ))}
       <Sequence from={inicioCierre} durationInFrames={t.cierre}>
+        {props.vozLineas?.[t.n + 1] && <Audio src={props.vozLineas[t.n + 1]!.url} />}
         <Escena dur={t.cierre} ultima>
           <Cierre cierre={props.cierre} web={props.web} color={color} logo={props.marca?.logo} />
         </Escena>

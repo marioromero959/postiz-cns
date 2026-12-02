@@ -1,5 +1,5 @@
 import React from 'react';
-import { AbsoluteFill, CalculateMetadataFunction, Sequence } from 'remotion';
+import { AbsoluteFill, Audio, CalculateMetadataFunction, Sequence } from 'remotion';
 import {
   CUERPO,
   Cierre,
@@ -32,6 +32,9 @@ export type ReelTextoProps = {
   volumenMusica?: string;
   /** Segundos que debe durar el video (opcional: si no, dura lo que pide el texto). */
   duracion?: number | string;
+  /** Locución generada por el servicio de render (una por escena; null = esa escena va sin voz). */
+  vozLineas?: ({ url: string; seg: number } | null)[];
+  voz?: string;
 };
 
 const DUR_GANCHO = 75;
@@ -52,6 +55,11 @@ const escenas = (p: ReelTextoProps) => {
     const k = Math.min(4, Math.max(0.4, objetivo / base));
     lista.forEach((e) => (e.dur = Math.max(24, Math.round(e.dur * k))));
   }
+  // Con locución, cada escena dura al menos lo que dura su audio (más una pausa)
+  lista.forEach((e, i) => {
+    const v = p.vozLineas?.[i];
+    if (v) e.dur = Math.max(e.dur, Math.ceil(v.seg * FPS) + 12);
+  });
   let desde = 0;
   return lista.map((e) => {
     const conDesde = { ...e, desde };
@@ -115,9 +123,10 @@ export const ReelTexto: React.FC<ReelTextoProps> = (props) => {
   return (
     <AbsoluteFill style={{ background: color.fondo }}>
       <Fuentes marca={props.marca} />
-      <MusicaDeFondo eleccion={props.musica} volumen={props.volumenMusica} semilla={props.gancho || ''} />
+      <MusicaDeFondo eleccion={props.musica} volumen={props.vozLineas?.some(Boolean) ? 'Bajo' : props.volumenMusica} semilla={props.gancho || ''} />
       {lista.map((e, i) => (
         <Sequence key={i} from={e.desde} durationInFrames={e.dur}>
+          {props.vozLineas?.[i] && <Audio src={props.vozLineas[i]!.url} />}
           <Escena dur={e.dur} ultima={e.tipo === 'cierre'}>
             {e.tipo === 'cierre' ? (
               <Cierre cierre={e.texto} web={props.web} color={color} logo={props.marca?.logo} />
