@@ -180,7 +180,7 @@ export const PlatformAnalytics = () => {
       <div
         className={clsx(
           'bg-newBgColorInner p-[20px] flex flex-col gap-[15px] transition-all',
-          collapseMenu === '1' ? 'group sidebar w-[100px]' : 'w-[260px]'
+          collapseMenu === '1' ? 'group sidebar w-full md:w-[100px] max-h-[42vh] md:max-h-none overflow-y-auto' : 'w-full md:w-[260px] max-h-[42vh] md:max-h-none overflow-y-auto'
         )}
       >
         <div className="flex gap-[12px] flex-col">
@@ -295,7 +295,7 @@ export const PlatformAnalytics = () => {
           ))}
         </div>
       </div>
-      <div className="bg-newBgColorInner flex-1 flex-col flex p-[20px] gap-[12px]">
+      <div className="bg-newBgColorInner flex-1 flex-col flex p-[12px] md:p-[20px] gap-[12px] min-w-0">
         {!!options.length && (
           <div className="flex-1 flex flex-col gap-[14px]">
             <div className="max-w-[200px]">
