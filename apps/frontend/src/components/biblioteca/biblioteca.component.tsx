@@ -519,7 +519,7 @@ const KitMarca: FC<{
         <Interruptor activo={video.cierre} onCambio={(v) => cambiarVideo({ cierre: v })} texto="Cierre con el logo y la web" />
         {video.cierre && (
           <input
-            className={`${campo} !w-[260px]`}
+            className={`${campo} !w-full sm:!w-[260px]`}
             maxLength={60}
             value={video.cierreTexto}
             placeholder="Frase del cierre (ej: Escribinos)"
@@ -870,7 +870,7 @@ const ControlMusica: FC<{ pista: string; volumen: number; onCambio: (c: { pista?
 }) => (
   <div className="flex flex-col gap-[6px]">
     <span className="text-[14px]">Música de fondo (libre de derechos)</span>
-    <select className={`${campo} !w-[260px]`} value={pista || 'Automática'} onChange={(e) => onCambio({ pista: e.target.value })}>
+    <select className={`${campo} !w-full sm:!w-[260px]`} value={pista || 'Automática'} onChange={(e) => onCambio({ pista: e.target.value })}>
       <option value="Automática">Automática (elige una para el video)</option>
       <option value="Sin música">Sin música</option>
       {PISTAS_MUSICA.map((p) => (
@@ -889,7 +889,7 @@ const ControlMusica: FC<{ pista: string; volumen: number; onCambio: (c: { pista?
           step={5}
           value={volumen}
           onChange={(e) => onCambio({ volumen: Number(e.target.value) })}
-          className="w-[180px] accent-[#0E82EC]"
+          className="w-full sm:w-[180px] accent-[#0E82EC]"
         />
         <span className="tabular-nums w-[40px]">{volumen}%</span>
       </label>
@@ -1315,7 +1315,7 @@ const EditorSubtitulos: FC<{
 
         {/* Texto y diseño */}
         <div className="flex flex-col gap-[8px] min-w-0">
-          <div className="flex gap-[6px] p-[4px] rounded-[10px] bg-newBgColor border border-newTableBorder w-fit">
+          <div className="flex gap-[6px] p-[4px] rounded-[10px] bg-newBgColor border border-newTableBorder w-fit max-w-full overflow-x-auto">
             {[
               ['texto', 'Texto y cortes'],
               ['diseno', 'Diseño'],
@@ -1514,14 +1514,14 @@ const EditorSubtitulos: FC<{
               {edicion.cierre.activo && (
                 <div className="flex gap-[10px] flex-wrap">
                   <input
-                    className={`${campo} !w-[200px]`}
+                    className={`${campo} !w-full sm:!w-[200px]`}
                     maxLength={60}
                     value={edicion.cierre.texto}
                     placeholder="Frase del cierre"
                     onChange={(e) => cambiarEdicion({ cierre: { ...edicion.cierre, texto: e.target.value } })}
                   />
                   <input
-                    className={`${campo} !w-[220px]`}
+                    className={`${campo} !w-full sm:!w-[220px]`}
                     maxLength={60}
                     value={edicion.cierre.web}
                     placeholder="Web o usuario"
@@ -1729,7 +1729,7 @@ const OpcionesClips: FC<{ estilos: Estilo[]; onEmpezar: (op: any) => Promise<voi
         tantos clips, arma menos.
       </div>
       <div className="flex flex-wrap gap-[12px]">
-        <label className="flex flex-col gap-[6px] w-[120px]">
+        <label className="flex flex-col gap-[6px] w-full sm:w-[120px]">
           <span className="text-[14px]">Cantidad</span>
           <select className={campo} value={maximo} onChange={(e) => setMaximo(e.target.value)}>
             {['1', '2', '3', '4', '5'].map((n) => (
@@ -1737,7 +1737,7 @@ const OpcionesClips: FC<{ estilos: Estilo[]; onEmpezar: (op: any) => Promise<voi
             ))}
           </select>
         </label>
-        <label className="flex flex-col gap-[6px] w-[220px]">
+        <label className="flex flex-col gap-[6px] w-full sm:w-[220px]">
           <span className="text-[14px]">Duración de cada clip</span>
           <select className={campo} value={largo} onChange={(e) => setLargo(e.target.value)}>
             <option value="corto">Corto (15 a 30 s)</option>
@@ -1924,7 +1924,7 @@ const EditorVideo: FC<{
   return (
     <div className="flex flex-col gap-[18px] w-full">
       {pestanas.length > 1 && (
-        <div className="flex gap-[6px] p-[4px] rounded-[10px] bg-newBgColor border border-newTableBorder w-fit">
+        <div className="flex gap-[6px] p-[4px] rounded-[10px] bg-newBgColor border border-newTableBorder w-fit max-w-full overflow-x-auto">
           {pestanas.map(([id, texto]) => (
             <button
               key={id}
@@ -2342,7 +2342,7 @@ export const BibliotecaComponent: FC = () => {
   const enCurso = useMemo(() => Object.entries(estados), [estados]);
 
   return (
-    <div className="flex flex-col gap-[20px] p-[24px] flex-1 bg-newBgColorInner overflow-auto">
+    <div className="flex flex-col gap-[20px] p-[12px] md:p-[24px] flex-1 min-w-0 bg-newBgColorInner overflow-auto">
       <div className="flex flex-wrap items-center gap-[12px] justify-between">
         <div className="flex flex-col">
           <div className="text-[24px] font-[700]">Biblioteca</div>
@@ -2357,7 +2357,7 @@ export const BibliotecaComponent: FC = () => {
             }}
           >
             <input
-              className={`${campo} !w-[240px]`}
+              className={`${campo} !w-full sm:!w-[240px]`}
               placeholder="Buscar por nombre"
               value={busqueda}
               onChange={(e) => setBusqueda(e.target.value)}

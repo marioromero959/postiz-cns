@@ -196,9 +196,9 @@ export const Component: FC<{
           >
             <div
               className={clsx(
-                !modal.removeLayout && 'gap-[40px] p-[32px]',
-                'bg-newBgColorInner mx-auto flex flex-col w-fit rounded-[24px] relative',
-                modal.size ? '' : 'min-w-[600px]',
+                !modal.removeLayout && 'gap-[20px] md:gap-[40px] p-[16px] md:p-[32px]',
+                'bg-newBgColorInner mx-auto flex flex-col w-fit max-w-full rounded-[24px] relative',
+                modal.size ? '' : 'md:min-w-[600px]',
                 modal.fullScreen && 'h-full'
               )}
               {...((!!modal.size || !!modal.height || !!modal.maxSize) && {

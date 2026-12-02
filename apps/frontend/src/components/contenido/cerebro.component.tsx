@@ -84,8 +84,8 @@ export const CerebroComponent: FC = () => {
   };
 
   return (
-    <div className="flex gap-[16px] flex-1 min-h-0">
-      <div className="w-[300px] shrink-0 flex flex-col gap-[14px] overflow-y-auto pe-[4px]">
+    <div className="flex flex-col md:flex-row gap-[16px] flex-1 min-h-0">
+      <div className="w-full md:w-[300px] md:shrink-0 flex flex-col gap-[14px] md:overflow-y-auto pe-[4px]">
         {grupos.map((g) => (
           <div key={g.id || 'general'} className="flex flex-col gap-[4px]">
             <div className="flex items-center justify-between">

@@ -38,7 +38,7 @@ const Imagen = ({ c }: { c?: ClienteLogo | null }) =>
  * CNS: logo del menú. Al tocarlo se elige un cliente y todo el panel
  * (redes, calendario, biblioteca, contenido, cerebro) muestra solo lo de ese cliente.
  */
-export const LogoClientes = () => {
+export const LogoClientes = ({ compacto = false }: { compacto?: boolean }) => {
   const fetch = useFetch();
   const [abierto, setAbierto] = useState(false);
   const [activo, setActivo] = useState<string | null>(null);
@@ -64,7 +64,11 @@ export const LogoClientes = () => {
       if (!caja.current?.contains(t) && !lista.current?.contains(t)) setAbierto(false);
     };
     document.addEventListener('mousedown', cerrar);
-    return () => document.removeEventListener('mousedown', cerrar);
+    document.addEventListener('touchstart', cerrar as any);
+    return () => {
+      document.removeEventListener('mousedown', cerrar);
+      document.removeEventListener('touchstart', cerrar as any);
+    };
   }, [abierto]);
 
   const elegir = (id: string | null) => {
@@ -98,15 +102,24 @@ export const LogoClientes = () => {
   };
 
   return (
-    <div className="relative mx-auto mt-[8px] flex flex-col items-center gap-[4px]" ref={caja}>
+    <div className={compacto ? 'relative flex items-center' : 'relative mx-auto mt-[8px] flex flex-col items-center gap-[4px]'} ref={caja}>
       <button
         type="button"
         onClick={() => {
           const r = caja.current?.getBoundingClientRect();
-          if (r) setPos({ top: r.top, left: r.right + 10 });
+          if (r) {
+            // en el celular la lista se abre debajo del botón y siempre queda dentro de la pantalla
+            const ancho = Math.min(290, window.innerWidth - 16);
+            const left = compacto ? r.left : r.right + 10;
+            setPos({ top: compacto ? r.bottom + 8 : r.top, left: Math.max(8, Math.min(left, window.innerWidth - ancho - 8)) });
+          }
           setAbierto(!abierto);
         }}
-        className={`flex h-[56px] w-[56px] min-h-[56px] min-w-[56px] items-center justify-center rounded-[14px] bg-white shadow-[0_2px_10px_rgba(14,130,236,0.25)] overflow-hidden ${
+        className={`flex items-center justify-center rounded-[14px] bg-white shadow-[0_2px_10px_rgba(14,130,236,0.25)] overflow-hidden ${
+          compacto
+            ? 'h-[40px] w-[40px] min-h-[40px] min-w-[40px] [&_img]:max-h-[30px] [&_img]:max-w-[30px] [&>span]:!h-[30px] [&>span]:!w-[30px] [&>span]:!text-[12px]'
+            : 'h-[56px] w-[56px] min-h-[56px] min-w-[56px]'
+        } ${
           activo ? 'border-2 border-[#0E82EC]' : 'border border-[#0E82EC]/20'
         }`}
         title={actual ? `Viendo solo: ${actual.nombre} (tocá para cambiar)` : 'Código Norte Soluciones · elegir cliente'}
@@ -114,7 +127,7 @@ export const LogoClientes = () => {
       >
         <Imagen c={actual} />
       </button>
-      {actual && (
+      {actual && !compacto && (
         <span
           className="text-[10px] leading-[12px] font-[600] text-[#0E82EC] max-w-[72px] truncate text-center"
           title={actual.nombre}
@@ -124,7 +137,7 @@ export const LogoClientes = () => {
       )}
       {abierto &&
         createPortal(
-        <div ref={lista} style={{ top: pos.top, left: pos.left }} className="fixed z-[10000] text-newTextColor w-[290px] max-h-[70vh] overflow-auto bg-newBgColorInner menu-shadow rounded-[12px] p-[8px] flex flex-col gap-[2px] border border-newTableBorder">
+        <div ref={lista} style={{ top: pos.top, left: pos.left }} className="fixed z-[10000] text-newTextColor w-[290px] max-w-[calc(100vw-16px)] max-h-[70vh] overflow-auto bg-newBgColorInner menu-shadow rounded-[12px] p-[8px] flex flex-col gap-[2px] border border-newTableBorder">
           <div className="text-[13px] font-[600] px-[10px] py-[6px] opacity-70">Ver el panel de</div>
           {opcion(null)}
           {clientes.map((c) => opcion(c))}

@@ -527,7 +527,7 @@ export const LaunchesComponent = () => {
         <div
           className={clsx(
             'flex relative flex-col',
-            collapseMenu === '1' ? 'group sidebar w-[100px]' : 'w-[260px]'
+            collapseMenu === '1' ? 'group sidebar w-full md:w-[100px] h-[240px] md:h-auto' : 'w-full md:w-[260px] h-[240px] md:h-auto'
           )}
         >
           <div

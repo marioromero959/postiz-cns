@@ -265,7 +265,7 @@ export const AdsSettingsComponent = () => {
   }
 
   return (
-    <div className="flex flex-col gap-[20px] p-[20px] max-w-[1500px]">
+    <div className="flex flex-col gap-[20px] p-[12px] md:p-[20px] max-w-[1500px] w-full">
       <div>
         <h2 className="text-[24px] font-semibold">
           {t('ads_by_client', 'Ads por cliente')}

@@ -2,6 +2,7 @@
 
 import React, { ReactNode, useCallback, useEffect } from 'react';
 import { LogoClientes } from '@gitroom/frontend/components/new-layout/logo.clientes';
+import { MobileNav } from '@gitroom/frontend/components/new-layout/mobile.nav';
 import { Plus_Jakarta_Sans } from 'next/font/google';
 const ModeComponent = dynamic(
   () => import('@gitroom/frontend/components/layout/mode.component'),
@@ -98,7 +99,7 @@ export const LayoutComponent = ({ children }: { children: ReactNode }) => {
             <ContinueProvider />
             <div
               className={clsx(
-                'flex flex-col min-h-screen min-w-screen text-newTextColor p-[12px]',
+                'flex flex-col min-h-screen w-full max-w-[100vw] md:min-w-screen text-newTextColor p-[6px] md:p-[12px] pb-[84px] md:pb-[12px]',
                 jakartaSans.className
               )}
             >
@@ -108,9 +109,9 @@ export const LayoutComponent = ({ children }: { children: ReactNode }) => {
               ) : (
                 <>
                   <AnnouncementBanner />
-                  <div className="flex-1 flex gap-[8px]">
+                  <div className="flex-1 flex gap-[8px] min-w-0">
                     <Support />
-                    <div className="flex flex-col bg-newBgColorInner w-[92px] rounded-[12px]">
+                    <div className="hidden md:flex flex-col bg-newBgColorInner w-[92px] rounded-[12px]">
                       <div
                         id="left-menu"
                         className={clsx(
@@ -124,29 +125,41 @@ export const LayoutComponent = ({ children }: { children: ReactNode }) => {
                         </div>
                       </div>
                     </div>
-                    <div className="flex-1 bg-newBgLineColor rounded-[12px] overflow-hidden flex flex-col gap-[1px] blurMe">
-                      <div className="flex bg-newBgColorInner h-[80px] px-[20px] items-center">
-                        <div className="text-[24px] font-[600] flex flex-1">
+                    <div className="flex-1 min-w-0 bg-newBgLineColor rounded-[12px] overflow-hidden flex flex-col gap-[1px] blurMe">
+                      <div className="flex bg-newBgColorInner h-[60px] md:h-[80px] px-[10px] md:px-[20px] gap-[10px] items-center">
+                        <div className="md:hidden shrink-0">
+                          <LogoClientes compacto />
+                        </div>
+                        <div className="text-[18px] md:text-[24px] font-[600] flex flex-1 min-w-0 truncate">
                           <Title />
                         </div>
-                        <div className="flex gap-[20px] text-textItemBlur">
-                          <StreakComponent />
-                          <div className="w-[1px] h-[20px] bg-blockSeparator" />
+                        <div className="flex items-center gap-[12px] md:gap-[20px] text-textItemBlur shrink-0">
+                          <div className="hidden md:block">
+                            <StreakComponent />
+                          </div>
+                          <div className="hidden md:block w-[1px] h-[20px] bg-blockSeparator" />
                           <OrganizationSelector />
                           <div className="hover:text-newTextColor">
                             <ModeComponent />
                           </div>
-                          <div className="w-[1px] h-[20px] bg-blockSeparator" />
-                          <LanguageComponent />
-                          <ChromeExtensionComponent />
-                          <div className="w-[1px] h-[20px] bg-blockSeparator" />
-                          <AttachToFeedbackIcon />
+                          <div className="hidden md:block w-[1px] h-[20px] bg-blockSeparator" />
+                          <div className="hidden md:block">
+                            <LanguageComponent />
+                          </div>
+                          <div className="hidden md:block">
+                            <ChromeExtensionComponent />
+                          </div>
+                          <div className="hidden md:block w-[1px] h-[20px] bg-blockSeparator" />
+                          <div className="hidden md:block">
+                            <AttachToFeedbackIcon />
+                          </div>
                           <NotificationComponent />
                         </div>
                       </div>
-                      <div className="flex flex-1 gap-[1px]">{children}</div>
+                      <div className="flex flex-col md:flex-row flex-1 gap-[1px] min-w-0 overflow-x-auto">{children}</div>
                     </div>
                   </div>
+                  <MobileNav />
                 </>
               )}
             </div>
