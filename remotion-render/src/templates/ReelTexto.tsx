@@ -159,7 +159,7 @@ export const ReelTexto: React.FC<ReelTextoProps> = (props) => {
           <AbsoluteFill style={{ background: 'rgba(8,12,24,0.62)' }} />
         </AbsoluteFill>
       )}
-      <MusicaDeFondo eleccion={props.musica} volumen={props.vozLineas?.some(Boolean) ? 'Bajo' : props.volumenMusica} semilla={props.gancho || ''} />
+      <MusicaDeFondo eleccion={props.musica} volumen={props.volumenMusica} semilla={props.gancho || ''} voces={lista.flatMap((e, i) => (props.vozLineas?.[i] ? [{ desde: e.desde, dur: Math.ceil(props.vozLineas[i]!.seg * FPS) }] : []))} />
       {lista.map((e, i) => (
         <Sequence key={i} from={e.desde} durationInFrames={e.dur}>
           {props.vozLineas?.[i] && <Audio src={props.vozLineas[i]!.url} />}

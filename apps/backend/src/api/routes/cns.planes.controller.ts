@@ -351,9 +351,19 @@ export class CnsPlanesController {
             .filter(Boolean)
             .slice(0, 6)
             .map((f) => urlInternaMedio(f!.path));
-          if (formato === 'remotion-fotos' && fotosPlan.length < 2 && hayStock) {
-            fotosPlan = (await traerDePixabay('imagen', 4)).map((x) => x.url);
-            if (fotosPlan.length < 2) throw new Error('No se encontraron fotos en Pixabay para este tema');
+          if (formato === 'remotion-fotos' && hayStock) {
+            // fotos y videos mezclados: si faltan fotos se completan con stock, y se intercalan 2 clips de video
+            if (fotosPlan.length < 2) {
+              fotosPlan = (await traerDePixabay('imagen', 3)).map((x) => x.url);
+              if (fotosPlan.length < 2) throw new Error('No se encontraron fotos en Pixabay para este tema');
+            }
+            const clipsMezcla = (await traerDePixabay('video', 2)).map((x) => x.url);
+            const mezcla: string[] = [];
+            for (let k = 0; mezcla.length < 6 && (k < fotosPlan.length || k < clipsMezcla.length); k++) {
+              if (k < fotosPlan.length) mezcla.push(fotosPlan[k]);
+              if (k < clipsMezcla.length && mezcla.length < 6) mezcla.push(clipsMezcla[k]);
+            }
+            fotosPlan = mezcla;
           }
           // varios clips: uno por cada búsqueda (si la IA no dio varias, se usa la principal)
           const terminos = [...new Set([...(pz.busquedas || []), pz.busqueda || ''].map((x) => String(x || '').trim()).filter(Boolean))].slice(0, 4);

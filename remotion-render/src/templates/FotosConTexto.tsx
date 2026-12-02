@@ -5,6 +5,7 @@ import {
   CalculateMetadataFunction,
   Img,
   interpolate,
+  OffthreadVideo,
   Sequence,
   useCurrentFrame,
 } from 'remotion';
@@ -82,6 +83,9 @@ export const calcularFotosConTexto: CalculateMetadataFunction<FotosConTextoProps
   };
 };
 
+/** Las "fotos" pueden ser también clips de video (se reconocen por la extensión). */
+const esVideo = (url: string) => /[.](mp4|webm|mov|m4v)([?#]|$)/i.test(url);
+
 const Foto: React.FC<{ url: string; texto?: string; indice: number; acento: string; dur: number }> = ({ url, texto, indice, acento, dur }) => {
   const frame = useCurrentFrame();
   const vertical = useVertical();
@@ -95,10 +99,14 @@ const Foto: React.FC<{ url: string; texto?: string; indice: number; acento: stri
   const mover = interpolate(frame, [0, dur], [0, indice % 2 ? -3 : 3]);
   return (
     <AbsoluteFill style={{ opacity, overflow: 'hidden', background: '#0f172a' }}>
-      <Img
-        src={url}
-        style={{ width: '100%', height: '100%', objectFit: 'cover', transform: `scale(${zoom}) translateX(${mover}%)` }}
-      />
+      {esVideo(url) ? (
+        <OffthreadVideo src={url} muted style={{ width: '100%', height: '100%', objectFit: 'cover', transform: `scale(${1 + (zoom - 1) * 0.4})` }} />
+      ) : (
+        <Img
+          src={url}
+          style={{ width: '100%', height: '100%', objectFit: 'cover', transform: `scale(${zoom}) translateX(${mover}%)` }}
+        />
+      )}
       <AbsoluteFill style={{ background: 'linear-gradient(to top, rgba(15,23,42,.85) 0%, rgba(15,23,42,0) 55%)' }} />
       {texto && (
         <AbsoluteFill
@@ -156,10 +164,13 @@ export const FotosConTexto: React.FC<FotosConTextoProps> = (props) => {
   const textos = lineas(props.textos, 6);
   const t = tiempos(props);
   const inicioCierre = t.titulo - SOLAPE + t.n * (t.foto - SOLAPE);
+  // cuándo habla cada línea (para bajar la música en esos tramos)
+  const inicios = [0, ...Array.from({ length: t.n }, (_, i) => t.titulo - SOLAPE + i * (t.foto - SOLAPE)), inicioCierre];
+  const voces = inicios.flatMap((desde, i) => (props.vozLineas?.[i] ? [{ desde, dur: Math.ceil(props.vozLineas[i]!.seg * FPS) }] : []));
   return (
     <AbsoluteFill style={{ background: color.fondo }}>
       <Fuentes marca={props.marca} />
-      <MusicaDeFondo eleccion={props.musica} volumen={props.vozLineas?.some(Boolean) ? 'Bajo' : props.volumenMusica} semilla={props.titulo || ''} />
+      <MusicaDeFondo eleccion={props.musica} volumen={props.volumenMusica} semilla={props.titulo || ''} voces={voces} />
       <Sequence durationInFrames={t.titulo}>
         {props.vozLineas?.[0] && <Audio src={props.vozLineas[0].url} />}
         <Escena dur={t.titulo}>

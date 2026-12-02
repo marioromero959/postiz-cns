@@ -38,11 +38,18 @@ export const pistaElegida = (eleccion: string | undefined, semilla: string) => {
 
 const VOLUMEN: Record<string, number> = { Bajo: 0.18, Medio: 0.32, Alto: 0.5 };
 
-/** Pista de fondo en loop, con entrada y salida suaves. */
-export const MusicaDeFondo: React.FC<{ eleccion?: string; volumen?: string; semilla: string }> = ({
+/** Tramos (en frames) en los que habla la locución: la música baja sola en ellos y vuelve a subir en las pausas. */
+export type TramoVoz = { desde: number; dur: number };
+
+const BAJA_CON_VOZ = 0.22; // la música queda al 22% mientras se habla
+const RAMPA = 9;
+
+/** Pista de fondo en loop, con entrada y salida suaves. Con `voces` baja el volumen mientras alguien habla (ducking). */
+export const MusicaDeFondo: React.FC<{ eleccion?: string; volumen?: string; semilla: string; voces?: TramoVoz[] }> = ({
   eleccion,
   volumen,
   semilla,
+  voces,
 }) => {
   const { durationInFrames, fps } = useVideoConfig();
   const pista = pistaElegida(eleccion, semilla);
@@ -54,12 +61,22 @@ export const MusicaDeFondo: React.FC<{ eleccion?: string; volumen?: string; semi
     <Audio
       src={recurso(`musica/${pista.archivo}`)}
       loop
-      volume={(f) =>
-        interpolate(f, [0, entrada, durationInFrames - salida, durationInFrames], [0, max, max, 0], {
+      volume={(f) => {
+        const general = interpolate(f, [0, entrada, durationInFrames - salida, durationInFrames], [0, max, max, 0], {
           extrapolateLeft: 'clamp',
           extrapolateRight: 'clamp',
-        })
-      }
+        });
+        let factor = 1;
+        for (const v of voces || []) {
+          const fin = v.desde + v.dur;
+          const t = interpolate(f, [v.desde - RAMPA, v.desde, fin, fin + RAMPA * 2], [1, BAJA_CON_VOZ, BAJA_CON_VOZ, 1], {
+            extrapolateLeft: 'clamp',
+            extrapolateRight: 'clamp',
+          });
+          factor = Math.min(factor, t);
+        }
+        return general * factor;
+      }}
     />
   );
 };
