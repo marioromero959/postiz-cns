@@ -120,7 +120,7 @@ const Frase: React.FC<{ texto: string; n?: number; gancho?: boolean; color: Retu
 };
 
 export const ReelTexto: React.FC<ReelTextoProps> = (props) => {
-  const conFondo = /^https?:///.test(props.fondo || '');
+  const conFondo = /^https?:\/\//.test(props.fondo || '');
   const color = colores(
     conFondo ? 'oscuro' : props.tema,
     props.acento,
