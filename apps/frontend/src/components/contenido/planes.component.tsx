@@ -44,6 +44,23 @@ const paginasCarrusel = (p: Pieza): string[] => {
   }
 };
 
+/** Video de la pieza: grande y con botón de pantalla completa. */
+const VideoGrande: FC<{ src: string }> = ({ src }) => {
+  const ref = useRef<HTMLVideoElement>(null);
+  const pantallaCompleta = () => {
+    const v = ref.current as any;
+    (v?.requestFullscreen || v?.webkitRequestFullscreen)?.call(v);
+  };
+  return (
+    <div className="flex flex-col gap-[6px] lg:col-span-2 items-center">
+      <video ref={ref} src={src} controls className="w-full max-w-[960px] max-h-[560px] rounded-[8px] bg-black" />
+      <button type="button" onClick={pantallaCompleta} className="text-[13px] underline opacity-80 hover:opacity-100">
+        Ver en pantalla completa
+      </button>
+    </div>
+  );
+};
+
 export const campo =
   'w-full bg-newBgColorInner border border-newTableBorder rounded-[8px] text-newTextColor px-[12px] py-[9px] outline-none focus:border-[#0E82EC]';
 export const boton =
@@ -396,7 +413,7 @@ export const ListaPiezas: FC<{ soloGrabar?: boolean; version: number }> = ({ sol
             </div>
             {p.error && <span className="text-[12px] text-amber-500">{p.error}</span>}
             {abiertaEsta && (
-              <div className="grid grid-cols-1 lg:grid-cols-[1fr_1fr_180px] gap-[12px]">
+              <div className="grid grid-cols-1 lg:grid-cols-2 gap-[12px]">
                 <div className="flex flex-col gap-[4px]">
                   <span className="text-[12px] font-[700] opacity-70">{p.formato === 'grabar' ? 'GUION PARA GRABAR' : p.formato === 'remotion-carrusel' ? 'TEXTO DEL CARRUSEL' : 'TEXTO DEL VIDEO'}</span>
                   <div className="text-[13px] whitespace-pre-wrap p-[10px] rounded-[8px] bg-newBgColorInner max-h-[320px] overflow-y-auto">{p.guion}</div>
@@ -406,7 +423,7 @@ export const ListaPiezas: FC<{ soloGrabar?: boolean; version: number }> = ({ sol
                   <div className="text-[13px] whitespace-pre-wrap p-[10px] rounded-[8px] bg-newBgColorInner max-h-[320px] overflow-y-auto">{p.leyenda}</div>
                 </div>
                 {p.formato === 'remotion-carrusel' ? (
-                  <div className="flex flex-col gap-[6px] lg:col-span-3">
+                  <div className="flex flex-col gap-[6px] lg:col-span-2">
                     <span className="text-[12px] font-[700] opacity-70">CARRUSEL ({paginasCarrusel(p).length} páginas)</span>
                     <div className="flex gap-[10px] overflow-x-auto pb-[6px]">
                       {paginasCarrusel(p).map((src, i) => (
@@ -417,7 +434,7 @@ export const ListaPiezas: FC<{ soloGrabar?: boolean; version: number }> = ({ sol
                     </div>
                   </div>
                 ) : (
-                  p.mediaPath && <video src={p.mediaPath} controls className="w-full rounded-[8px] bg-black max-h-[320px]" />
+                  p.mediaPath && <VideoGrande src={p.mediaPath} />
                 )}
               </div>
             )}
