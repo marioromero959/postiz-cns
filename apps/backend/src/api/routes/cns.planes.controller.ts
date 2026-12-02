@@ -238,8 +238,7 @@ export class CnsPlanesController {
             '- "grabar": necesita a una persona en cámara (opinión, historia, detrás de escena, demo). Escribí el guion para grabar segundo a segundo ' +
             '(gancho A y B, qué se dice, qué se muestra, texto en pantalla, CTA).\n' +
             (pixabayActivo()
-              ? 'Para cada pieza de remotion agregá "busqueda": 2 o 3 palabras en español para buscar en Pixabay un video de fondo (remotion-texto) o fotos de stock (remotion-fotos sin fotos del cliente) que acompañen el tema, concretas y visuales (por ejemplo "cafetería", "oficina moderna", "manos escribiendo"), sin marcas ni personas famosas.
-'
+              ? 'Para cada pieza de remotion agregá "busqueda": 2 o 3 palabras en español para buscar en Pixabay un video de fondo (remotion-texto) o fotos de stock (remotion-fotos sin fotos del cliente) que acompañen el tema, concretas y visuales (por ejemplo "cafetería", "oficina moderna", "manos escribiendo"), sin marcas ni personas famosas.\n'
               : '') +
             'Preferí remotion cuando la pieza funcione sin persona; usá "grabar" cuando la cara y la voz sean la clave.\n\n' +
             'Respondé SOLO un JSON: {"piezas": [{"fecha": "YYYY-MM-DD", "hora": "HH:MM", "titulo": "...", "objetivo": "conocer|confiar|consultar", ' +
