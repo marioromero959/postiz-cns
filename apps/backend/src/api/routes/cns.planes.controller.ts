@@ -277,7 +277,8 @@ export class CnsPlanesController {
             'Respondé SOLO un JSON: {"piezas": [{"fecha": "YYYY-MM-DD", "hora": "HH:MM", "titulo": "...", "objetivo": "conocer|confiar|consultar", ' +
             '"formato": "remotion-texto|remotion-fotos|remotion-carrusel|grabar", "gancho": "...", "frases": ["..."], "fotos": [1,2,3], "textos_fotos": ["..."], "paginas": [{"titulo": "...", "texto": "..."}], ' +
             '"busqueda": "...", "busquedas": ["...", "...", "..."], "cierre": "...", "guion": "...", "leyenda": "texto para publicar con el video, con CTA y hashtags si corresponde"}]}. ' +
-            'Las frases y textos en pantalla: cortas (máximo 8 palabras), sin emojis.',
+            'Las frases y textos en pantalla: cortas (máximo 8 palabras), sin emojis. ' +
+            'ORTOGRAFÍA OBLIGATORIA: todo el texto en español rioplatense correcto, con TODAS las tildes y acentos (á é í ó ú), la ñ, la diéresis (ü) y los signos de apertura ¿ ¡ (por ejemplo "Café", "Cómo", "Atención", "¿Querés?"); nunca los omitas ni los reemplaces, porque el texto también se lee en voz alta.',
         },
         {
           role: 'user',
@@ -369,7 +370,7 @@ export class CnsPlanesController {
         try {
           // Pixabay: lo que se usa se descarga a nuestro almacenamiento y queda en la biblioteca del cliente
           const traerDePixabay = async (tipo: 'imagen' | 'video', cuantos: number, termino?: string) => {
-            const lista = (await buscarPixabay(tipo, termino || pz.busqueda || '', { orientacion: 'horizontal', cantidad: 12 }).catch(() => [])).slice(0, cuantos);
+            const lista = (await buscarPixabay(tipo, termino || pz.busqueda || '', { orientacion: 'vertical', cantidad: 12 }).catch(() => [])).slice(0, cuantos);
             const traidos: { url: string; seg?: number }[] = [];
             for (const it of lista) {
               try {
@@ -442,14 +443,14 @@ export class CnsPlanesController {
           } else {
           const video =
             formato === 'remotion-fotos' || historiaFotos
-              ? await renderRemotion('fotos-con-texto', 'horizontal', {
+              ? await renderRemotion('fotos-con-texto', 'vertical', {
                   ...comunes,
                   ...(historiaFotos ? { duracion: '10' } : {}),
                   titulo: pz.gancho,
                   fotos: fotosPlan.slice(0, historiaFotos ? 2 : 6),
                   textos: (pz.textos_fotos?.length ? pz.textos_fotos : pz.frases || []).join('\n'),
                 }, avance)
-              : await renderRemotion('reel-texto', 'horizontal', {
+              : await renderRemotion('reel-texto', 'vertical', {
                   ...comunes,
                   ...(formato === 'remotion-historia' ? { duracion: '10' } : {}),
                   gancho: pz.gancho,

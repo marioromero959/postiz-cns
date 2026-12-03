@@ -2259,6 +2259,33 @@ export const BibliotecaComponent: FC = () => {
       ),
     });
 
+  // selección múltiple para borrar varios archivos de una vez
+  const [marcados, setMarcados] = useState<string[]>([]);
+  useEffect(() => setMarcados([]), [cliente, page, busquedaActiva]);
+  const alternar = (id: string) => setMarcados((a) => (a.includes(id) ? a.filter((x) => x !== id) : [...a, id]));
+  const eliminarVarios = () =>
+    modals.openModal({
+      title: 'Borrar',
+      size: 'min(440px, 92vw)',
+      top: '18vh',
+      children: (close: () => void) => (
+        <ConfirmarBorrar
+          nombre={`${marcados.length} archivo${marcados.length === 1 ? '' : 's'}`}
+          cerrar={close}
+          onSi={async () => {
+            let mal = 0;
+            for (const id of marcados) {
+              const r = await fetch(`/media/${id}`, { method: 'DELETE' }).catch(() => null);
+              if (!r || !r.ok) mal++;
+            }
+            toaster.show(mal ? `No se pudieron borrar ${mal}` : 'Borrados', mal ? 'warning' : 'success');
+            setMarcados([]);
+            recargarTodo();
+          }}
+        />
+      ),
+    });
+
   const descartar = async (id: string) => {
     await fetch(`/cns/trabajos/${encodeURIComponent(id)}`, { method: 'DELETE' }).catch(() => null);
     setEstados((e) => {
@@ -2523,13 +2550,39 @@ export const BibliotecaComponent: FC = () => {
           {busquedaActiva ? 'No hay resultados.' : 'Todavía no hay nada. Subí una foto o un video.'}
         </div>
       ) : (
+        <>
+        <div className="flex items-center gap-[10px] flex-wrap text-[13px]">
+          <button
+            className={boton}
+            onClick={() => setMarcados(marcados.length === medios.length ? [] : medios.map((x) => x.id))}
+          >
+            {marcados.length === medios.length ? 'Quitar selección' : 'Seleccionar todo'}
+          </button>
+          {marcados.length > 0 && (
+            <>
+              <span>{marcados.length} seleccionado{marcados.length === 1 ? '' : 's'}</span>
+              <button className={`${boton} !text-red-400 hover:!border-red-400`} onClick={eliminarVarios}>
+                Borrar seleccionados
+              </button>
+            </>
+          )}
+        </div>
         <div className="grid gap-[16px] grid-cols-[repeat(auto-fill,minmax(210px,1fr))]">
           {medios.map((m) => (
             <div
               key={m.id}
-              className="flex flex-col rounded-[12px] border border-newTableBorder overflow-hidden bg-newBgColor hover:border-[#0E82EC]/60 transition-colors"
+              className={`flex flex-col rounded-[12px] border overflow-hidden bg-newBgColor transition-colors ${
+                marcados.includes(m.id) ? 'border-[#0E82EC] ring-2 ring-[#0E82EC]/40' : 'border-newTableBorder hover:border-[#0E82EC]/60'
+              }`}
             >
               <div className="relative aspect-[4/5] bg-black cursor-pointer" onClick={() => abrirVista(m)}>
+                <label
+                  className="absolute top-[8px] end-[8px] z-10 w-[26px] h-[26px] rounded-[6px] bg-black/60 flex items-center justify-center cursor-pointer"
+                  onClick={(e) => e.stopPropagation()}
+                  title="Seleccionar"
+                >
+                  <input type="checkbox" className="w-[16px] h-[16px]" checked={marcados.includes(m.id)} onChange={() => alternar(m.id)} />
+                </label>
                 {esVideo(m.path) ? (
                   <>
                     <video src={`${m.path}#t=0.5`} preload="metadata" muted className="w-full h-full object-cover" />
@@ -2566,6 +2619,7 @@ export const BibliotecaComponent: FC = () => {
             </div>
           ))}
         </div>
+        </>
       )}
 
       {(data?.pages || 0) > 1 && (

@@ -110,7 +110,7 @@ const prepararVoz = async (template, inputProps) => {
   try {
     const lineas = [];
     for (const texto of textos) {
-      const limpio = String(texto || '').replace(/\s+/g, ' ').trim().slice(0, 400);
+      const limpio = String(texto || '').normalize('NFC').replace(/\s+/g, ' ').trim().slice(0, 400);
       if (!limpio) {
         lineas.push(null);
         continue;
@@ -121,7 +121,7 @@ const prepararVoz = async (template, inputProps) => {
         const r = await fetch('https://api.elevenlabs.io/v1/text-to-speech/' + voz + '?output_format=mp3_44100_128', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json', 'xi-api-key': ELEVEN_KEY },
-          body: JSON.stringify({ text: limpio, model_id: 'eleven_flash_v2_5', language_code: 'es' }),
+          body: JSON.stringify({ text: limpio, model_id: 'eleven_flash_v2_5', language_code: 'es', apply_text_normalization: 'on' }),
           signal: AbortSignal.timeout(45000),
         });
         if (!r.ok) throw new Error('ElevenLabs ' + r.status);

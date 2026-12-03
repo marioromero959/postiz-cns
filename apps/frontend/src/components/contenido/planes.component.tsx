@@ -100,9 +100,9 @@ export const GenerarPlan: FC<{ onListo: () => void }> = ({ onListo }) => {
   const manana = new Date(Date.now() + 86400000).toISOString().slice(0, 10);
   const [desde, setDesde] = useState(manana);
   const [semanas, setSemanas] = useState(1);
-  const [porSemana, setPorSemana] = useState(3);
+  const [porSemana, setPorSemana] = useState(1);
   const [videos, setVideos] = useState(true);
-  const [duracion, setDuracion] = useState(0);
+  const [duracion, setDuracion] = useState(15);
   const [indicaciones, setIndicaciones] = useState('');
   const [elegidas, setElegidas] = useState<string[]>([]);
   const [tipos, setTipos] = useState<string[]>(['reels']);
