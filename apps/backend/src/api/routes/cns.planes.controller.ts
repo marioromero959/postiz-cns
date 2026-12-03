@@ -107,6 +107,8 @@ export class CnsPlanesController {
       indicaciones?: string;
       generarVideos?: boolean;
       duracion?: number;
+      /** velocidad de la voz (1 = normal; por defecto 1,25) */
+      velocidad?: number;
       /** ids de las imágenes de la biblioteca del cliente que se usan en los videos (vacío: las últimas del cliente) */
       imagenes?: string[];
       /** qué generar: reels, carruseles y/o historias (por defecto, reels) */
@@ -140,6 +142,7 @@ export class CnsPlanesController {
       indicaciones: String(body.indicaciones || '').slice(0, 1500),
       generarVideos: body.generarVideos !== false && remotionDisponible(),
       duracion: [15, 20, 30, 45, 60].includes(Number(body.duracion)) ? Number(body.duracion) : 0,
+      velocidad: Math.min(2, Math.max(0.8, Number(body.velocidad) || 1.25)),
       imagenes: (Array.isArray(body.imagenes) ? body.imagenes : []).map(String).slice(0, 30),
       tipos: (() => {
         const t = TIPOS.filter((x) => (Array.isArray(body.tipos) ? body.tipos : []).includes(x));
@@ -240,7 +243,7 @@ export class CnsPlanesController {
     planId: string,
     cliente: { id: string; name: string },
     redes: any[],
-    op: { desde: string; semanas: number; porSemana: number; indicaciones: string; generarVideos: boolean; duracion: number; imagenes: string[]; tipos: Tipo[] }
+    op: { desde: string; semanas: number; porSemana: number; indicaciones: string; generarVideos: boolean; duracion: number; velocidad: number; imagenes: string[]; tipos: Tipo[] }
   ) {
     const marca = await this._prisma.cnsMarca.findUnique({ where: { customerId: cliente.id } });
     const ctx = await this.contexto(org, cliente.id, op.imagenes);
@@ -386,7 +389,7 @@ export class CnsPlanesController {
           const avance = (pr: number) => {
             p.progreso = Math.max(p.progreso, Math.min(99, 15 + Math.round(((i + Math.min(100, pr) / 100) / piezas.length) * 83)));
           };
-          const comunes = { cierre: pz.cierre || 'Escribinos', web: marca?.web || '', acento: marca?.colorAcento, marca: marcaVideo, duracion: op.duracion ? String(op.duracion) : undefined };
+          const comunes = { cierre: pz.cierre || 'Escribinos', web: marca?.web || '', acento: marca?.colorAcento, marca: marcaVideo, velocidad: op.velocidad, duracion: op.duracion ? String(op.duracion) : undefined };
           let fotosPlan = (pz.fotos || [])
             .map((n) => ctx.imagenes[Number(n) - 1])
             .filter(Boolean)
@@ -440,14 +443,28 @@ export class CnsPlanesController {
               where: { id: pieza.id },
               data: { datos: JSON.stringify({ ...pz, medios: medios.map((m) => m.path) }) },
             });
+          } else if (historiaFotos) {
+            // una historia a partir de una imagen sale como imagen 9:16, no como video
+            const [img] = await renderCarrusel({
+              ...comunes,
+              historia: true,
+              titulo: pz.gancho,
+              textoHistoria: (pz.textos_fotos?.length ? pz.textos_fotos : pz.frases || []).slice(0, 2).join('\n'),
+              paginas: 'x',
+              fotos: fotosPlan.slice(0, 1),
+              tema: 'oscuro',
+            });
+            const archivo = await this.storage.uploadSimple(img);
+            const g = await this._mediaService.saveFile(org.id, archivo.split('/').pop()!, archivo, `${pz.titulo} (historia)`.slice(0, 120));
+            await this._mediaService.editMedia(org.id, g.id, { customerId: cliente.id });
+            media = { id: g.id, path: g.path };
           } else {
           const video =
-            formato === 'remotion-fotos' || historiaFotos
+            formato === 'remotion-fotos'
               ? await renderRemotion('fotos-con-texto', 'vertical', {
                   ...comunes,
-                  ...(historiaFotos ? { duracion: '10' } : {}),
                   titulo: pz.gancho,
-                  fotos: fotosPlan.slice(0, historiaFotos ? 2 : 6),
+                  fotos: fotosPlan.slice(0, 6),
                   textos: (pz.textos_fotos?.length ? pz.textos_fotos : pz.frases || []).join('\n'),
                 }, avance)
               : await renderRemotion('reel-texto', 'vertical', {

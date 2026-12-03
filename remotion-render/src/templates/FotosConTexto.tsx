@@ -41,7 +41,7 @@ export type FotosConTextoProps = {
   /** Segundos que debe durar el video (opcional: si no, dura lo que piden las fotos). */
   duracion?: number | string;
   /** Locución generada por el servicio de render (una por escena; null = esa escena va sin voz). */
-  vozLineas?: ({ url: string; seg: number } | null)[];
+  vozLineas?: ({ url: string; seg: number; vel?: number } | null)[];
   voz?: string;
 };
 
@@ -172,19 +172,19 @@ export const FotosConTexto: React.FC<FotosConTextoProps> = (props) => {
       <Fuentes marca={props.marca} />
       <MusicaDeFondo eleccion={props.musica} volumen={props.volumenMusica} semilla={props.titulo || ''} voces={voces} />
       <Sequence durationInFrames={t.titulo}>
-        {props.vozLineas?.[0] && <Audio src={props.vozLineas[0].url} />}
+        {props.vozLineas?.[0] && <Audio src={props.vozLineas[0].url} playbackRate={props.vozLineas[0].vel || 1} />}
         <Escena dur={t.titulo}>
           <Titulo texto={props.titulo || ''} color={color} nombre={props.marca?.nombre} />
         </Escena>
       </Sequence>
       {fotos.map((url, i) => (
         <Sequence key={i} from={t.titulo - SOLAPE + i * (t.foto - SOLAPE)} durationInFrames={t.foto}>
-          {props.vozLineas?.[1 + i] && <Audio src={props.vozLineas[1 + i]!.url} />}
+          {props.vozLineas?.[1 + i] && <Audio src={props.vozLineas[1 + i]!.url} playbackRate={props.vozLineas[1 + i]!.vel || 1} />}
           <Foto url={url} texto={textos[i]} indice={i} acento={color.acento} dur={t.foto} />
         </Sequence>
       ))}
       <Sequence from={inicioCierre} durationInFrames={t.cierre}>
-        {props.vozLineas?.[t.n + 1] && <Audio src={props.vozLineas[t.n + 1]!.url} />}
+        {props.vozLineas?.[t.n + 1] && <Audio src={props.vozLineas[t.n + 1]!.url} playbackRate={props.vozLineas[t.n + 1]!.vel || 1} />}
         <Escena dur={t.cierre} ultima>
           <Cierre cierre={props.cierre} web={props.web} color={color} logo={props.marca?.logo} />
         </Escena>

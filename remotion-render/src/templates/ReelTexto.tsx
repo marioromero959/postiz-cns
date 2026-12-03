@@ -39,7 +39,7 @@ export type ReelTextoProps = {
   /** Un video de fondo distinto por escena (se reparten en orden y se repiten si hay menos que escenas). */
   fondos?: { url: string }[];
   /** Locución generada por el servicio de render (una por escena; null = esa escena va sin voz). */
-  vozLineas?: ({ url: string; seg: number } | null)[];
+  vozLineas?: ({ url: string; seg: number; vel?: number } | null)[];
   voz?: string;
 };
 
@@ -162,7 +162,7 @@ export const ReelTexto: React.FC<ReelTextoProps> = (props) => {
       <MusicaDeFondo eleccion={props.musica} volumen={props.volumenMusica} semilla={props.gancho || ''} voces={lista.flatMap((e, i) => (props.vozLineas?.[i] ? [{ desde: e.desde, dur: Math.ceil(props.vozLineas[i]!.seg * FPS) }] : []))} />
       {lista.map((e, i) => (
         <Sequence key={i} from={e.desde} durationInFrames={e.dur}>
-          {props.vozLineas?.[i] && <Audio src={props.vozLineas[i]!.url} />}
+          {props.vozLineas?.[i] && <Audio src={props.vozLineas[i]!.url} playbackRate={props.vozLineas[i]!.vel || 1} />}
           {clips.length > 0 && <FondoEscena url={clips[i % clips.length]} dur={e.dur} ultima={e.tipo === 'cierre'} />}
           <Escena dur={e.dur} ultima={e.tipo === 'cierre'}>
             {e.tipo === 'cierre' ? (

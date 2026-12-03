@@ -103,6 +103,7 @@ export const GenerarPlan: FC<{ onListo: () => void }> = ({ onListo }) => {
   const [porSemana, setPorSemana] = useState(1);
   const [videos, setVideos] = useState(true);
   const [duracion, setDuracion] = useState(15);
+  const [velocidad, setVelocidad] = useState(1.25);
   const [indicaciones, setIndicaciones] = useState('');
   const [elegidas, setElegidas] = useState<string[]>([]);
   const [tipos, setTipos] = useState<string[]>(['reels']);
@@ -165,7 +166,7 @@ export const GenerarPlan: FC<{ onListo: () => void }> = ({ onListo }) => {
   const empezar = async () => {
     const r = await fetch('/cns/planes', {
       method: 'POST',
-      body: JSON.stringify({ cliente, redes, desde, semanas, porSemana, generarVideos: videos, duracion, indicaciones, imagenes: elegidas, tipos }),
+      body: JSON.stringify({ cliente, redes, desde, semanas, porSemana, generarVideos: videos, duracion, velocidad, indicaciones, imagenes: elegidas, tipos }),
     });
     const j = await r.json().catch(() => ({}));
     if (!r.ok || !j?.id) {
@@ -334,6 +335,18 @@ export const GenerarPlan: FC<{ onListo: () => void }> = ({ onListo }) => {
             {[15, 20, 30, 45, 60].map((s) => (
               <option key={s} value={s}>
                 {s} segundos
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
+      {videos && (
+        <label className="flex flex-col gap-[6px] max-w-[260px]">
+          <span className="text-[14px]">Velocidad de la voz</span>
+          <select className={campo} value={velocidad} onChange={(e) => setVelocidad(Number(e.target.value))} disabled={!!enCurso}>
+            {[1, 1.1, 1.25, 1.4, 1.5, 1.75, 2].map((v) => (
+              <option key={v} value={v}>
+                {v === 1 ? 'Normal (1x)' : v === 1.25 ? '1.25x (recomendada)' : `${v}x`}
               </option>
             ))}
           </select>

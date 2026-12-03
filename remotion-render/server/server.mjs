@@ -106,6 +106,7 @@ const prepararVoz = async (template, inputProps) => {
   if (!textos) return;
   // una voz por video: la elegida o una argentina al azar
   const ids = Object.values(VOCES);
+  const vel = Math.min(2, Math.max(0.8, Number(inputProps.velocidad) || 1.25));
   const voz = VOCES[eleccion] || ids[Math.floor(Math.random() * ids.length)];
   try {
     const lineas = [];
@@ -128,7 +129,7 @@ const prepararVoz = async (template, inputProps) => {
         writeFileSync(ruta, Buffer.from(await r.arrayBuffer()));
       }
       // mp3 de 128 kbps: segundos = bytes * 8 / 128000
-      lineas.push({ url: 'http://127.0.0.1:' + PUERTO + '/audio/' + nombre, seg: Math.round(((statSync(ruta).size * 8) / 128000) * 100) / 100 });
+      lineas.push({ url: 'http://127.0.0.1:' + PUERTO + '/audio/' + nombre, seg: Math.round(((statSync(ruta).size * 8) / 128000 / vel) * 100) / 100, vel });
     }
     if (lineas.some(Boolean)) inputProps.vozLineas = lineas;
   } catch (e) {
@@ -139,6 +140,10 @@ const prepararVoz = async (template, inputProps) => {
 
 // ── Carrusel: una imagen por página ──
 const paginasDeCarrusel = (p) => {
+  if (p.historia) {
+    const f = (Array.isArray(p.fotos) ? p.fotos : []).map((x) => (typeof x === 'string' ? x : x?.path)).find((u) => /^https?:\/\//.test(u || ''));
+    return [{ acento: p.acento, tema: 'oscuro', marca: p.marca, tipo: 'historia', n: 1, total: 1, titulo: p.titulo || '', texto: String(p.textoHistoria || ''), cierre: p.cierre || '', web: p.web || '', foto: f || '' }];
+  }
   const lista = lineasDe(p.paginas, 8).map((l) => {
     const [titulo, ...resto] = l.split('|');
     return { titulo: titulo.trim(), texto: resto.join('|').trim() };
@@ -320,6 +325,13 @@ const servidor = http.createServer(async (req, res) => {
       } catch (e) {
         return json(res, 400, { error: e.message });
       }
+      // historia de una sola imagen (9:16) en vez de un carrusel
+      if (plantilla.id === 'carrusel' && body.props?.historia) {
+        inputProps.historia = true;
+        inputProps.textoHistoria = String(body.props.textoHistoria || '').slice(0, 400);
+      }
+      // velocidad de la voz (1 = normal)
+      inputProps.velocidad = Math.min(2, Math.max(0.8, Number(body.props?.velocidad) || 1.25));
       // videos de fondo por escena (los pasa Postiz; solo enlaces http/https, hasta 8)
       if (Array.isArray(body.props?.fondos) && plantilla.id === 'reel-texto') {
         inputProps.fondos = body.props.fondos

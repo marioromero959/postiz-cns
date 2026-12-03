@@ -4,7 +4,7 @@ import { CUERPO, FPS, Fuentes, Marca, TITULO, colores, tamanoTitulo } from './br
 
 /** Una página de un carrusel (imagen fija 1:1, 1080×1080). El servicio renderiza una por página. */
 export type CarruselPaginaProps = {
-  tipo: 'portada' | 'contenido' | 'cierre';
+  tipo: 'portada' | 'contenido' | 'cierre' | 'historia';
   n: number;
   total: number;
   titulo: string;
@@ -21,14 +21,43 @@ export type CarruselPaginaProps = {
 export const ANCHO = 1080;
 export const ALTO = 1080;
 
-export const calcularCarrusel: CalculateMetadataFunction<CarruselPaginaProps> = () => ({
+export const calcularCarrusel: CalculateMetadataFunction<CarruselPaginaProps> = ({ props }) => ({
   durationInFrames: 1,
   fps: FPS,
   width: ANCHO,
-  height: ALTO,
+  // una historia es una imagen vertical 9:16 (1080×1920); las páginas del carrusel son 1:1
+  height: props.tipo === 'historia' ? 1920 : ALTO,
 });
 
+/** Historia de una sola imagen (9:16): la foto de fondo con el texto abajo, lejos de lo que tapa la app. */
+const Historia: React.FC<CarruselPaginaProps> = (p) => {
+  const color = colores('oscuro', p.acento, p.marca ? { ...p.marca, colorFondo: undefined, colorTexto: undefined } : p.marca);
+  const nombre = (p.marca?.nombre || 'Código Norte Soluciones').toUpperCase();
+  const titulo = p.titulo || '';
+  const lineas = (p.texto || '').split('\n').map((l) => l.trim()).filter(Boolean).slice(0, 3);
+  const cierre = p.cierre || p.web || '';
+  return (
+    <AbsoluteFill style={{ background: '#0b1020', fontFamily: CUERPO, color: '#fff' }}>
+      <Fuentes marca={p.marca} />
+      {/^https?:\/\//.test(p.foto || '') && <Img src={p.foto!} style={{ width: '100%', height: '100%', objectFit: 'cover' }} />}
+      <AbsoluteFill style={{ background: 'linear-gradient(to bottom, rgba(8,12,24,.45) 0%, rgba(8,12,24,0) 28%, rgba(8,12,24,.2) 50%, rgba(8,12,24,.92) 100%)' }} />
+      <div style={{ position: 'absolute', top: 210, left: 80, right: 80, fontWeight: 800, fontSize: 32, letterSpacing: 4, color: color.acento }}>{nombre}</div>
+      <AbsoluteFill style={{ justifyContent: 'flex-end', padding: '0 80px 330px' }}>
+        <div style={{ fontFamily: TITULO, fontSize: Math.min(tamanoTitulo(titulo, true) * 0.95, 170), lineHeight: 0.96 }}>{titulo}</div>
+        <div style={{ height: 14, width: 190, background: color.acento, borderRadius: 8, margin: '30px 0' }} />
+        {lineas.map((l, i) => (
+          <div key={i} style={{ fontSize: 54, lineHeight: 1.3, fontWeight: 600, marginBottom: 14 }}>{l}</div>
+        ))}
+        {cierre && (
+          <div style={{ alignSelf: 'flex-start', marginTop: 24, background: color.acento, fontWeight: 800, fontSize: 42, padding: '16px 40px', borderRadius: 100 }}>{cierre}</div>
+        )}
+      </AbsoluteFill>
+    </AbsoluteFill>
+  );
+};
+
 export const Carrusel: React.FC<CarruselPaginaProps> = (p) => {
+  if (p.tipo === 'historia') return <Historia {...p} />;
   const conFoto = /^https?:\/\//.test(p.foto || '');
   // Con foto de fondo el texto va siempre en claro sobre una capa oscura
   const color = colores(
