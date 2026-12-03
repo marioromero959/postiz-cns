@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState } from 'react';
 import {
   AbsoluteFill,
   Audio,
@@ -90,6 +90,7 @@ const Foto: React.FC<{ url: string; texto?: string; indice: number; acento: stri
   const frame = useCurrentFrame();
   const vertical = useVertical();
   const a = useEntrada(8);
+  const [apaisada, setApaisada] = useState(false);
   const opacity = interpolate(frame, [0, 8, dur - 8, dur], [0, 1, 1, 0], {
     extrapolateLeft: 'clamp',
     extrapolateRight: 'clamp',
@@ -102,10 +103,25 @@ const Foto: React.FC<{ url: string; texto?: string; indice: number; acento: stri
       {esVideo(url) ? (
         <OffthreadVideo src={url} muted style={{ width: '100%', height: '100%', objectFit: 'cover', transform: `scale(${1 + (zoom - 1) * 0.4})` }} />
       ) : (
-        <Img
-          src={url}
-          style={{ width: '100%', height: '100%', objectFit: 'cover', transform: `scale(${zoom}) translateX(${mover}%)` }}
-        />
+        <>
+          {apaisada && (
+            <Img src={url} style={{ position: 'absolute', width: '100%', height: '100%', objectFit: 'cover', filter: 'blur(40px) brightness(.55)', transform: 'scale(1.2)' }} />
+          )}
+          <Img
+            src={url}
+            onLoad={(e) => {
+              const im = e.currentTarget;
+              setApaisada(im.naturalWidth / Math.max(1, im.naturalHeight) > 1.15);
+            }}
+            style={{
+              width: '100%',
+              height: '100%',
+              // las imágenes apaisadas (fotos horizontales, páginas de carrusel) se muestran enteras, sin cortar los costados
+              objectFit: apaisada ? 'contain' : 'cover',
+              transform: `scale(${apaisada ? 1 + (zoom - 1) * 0.25 : zoom}) translateX(${apaisada ? 0 : mover}%)`,
+            }}
+          />
+        </>
       )}
       <AbsoluteFill style={{ background: 'linear-gradient(to top, rgba(15,23,42,.85) 0%, rgba(15,23,42,0) 55%)' }} />
       {texto && (

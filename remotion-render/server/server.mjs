@@ -78,10 +78,12 @@ const armarProps = (plantilla, formato, props) => {
 // Modelo más barato (flash: 0,5 crédito por carácter) y caché por texto+voz: el mismo texto no se vuelve a cobrar.
 const ELEVEN_KEY = process.env.ELEVENLABS_API_KEY || process.env.ELEVENSLABS_API_KEY || '';
 const VOCES = {
+  // voces argentinas informales y expresivas (las de narrador grave suenan acartonadas en reels)
   Martina: 'oq8K6jJPiW08295EbH2y',
-  Paul: 'dChy4ih9MLx375Se3g65',
   Juan: 'CzkPDbeaChfMe9viILX7',
-  Reynaldo: 'MY8TS35U6LtDduDuWErc',
+  Franco: 'kulszILr6ees0ArU8miO',
+  Agustín: 'ByVRQtaK1WDOvTmP1PKO',
+  Tomás: 'QK4xDwo9ESPHA4JNUpX3',
 };
 const lineasDe = (v, max) =>
   (Array.isArray(v) ? v.map(String) : String(v ?? '').split('\n')).map((l) => l.trim()).filter(Boolean).slice(0, max);
@@ -107,6 +109,9 @@ const prepararVoz = async (template, inputProps) => {
   // una voz por video: la elegida o una argentina al azar
   const ids = Object.values(VOCES);
   const vel = Math.min(2, Math.max(0.8, Number(inputProps.velocidad) || 1.25));
+  // ElevenLabs acelera de forma natural hasta 1,2x; lo que falta lo hace el reproductor
+  const velVoz = Math.min(1.2, vel);
+  const resto = vel / velVoz;
   const voz = VOCES[eleccion] || ids[Math.floor(Math.random() * ids.length)];
   try {
     const lineas = [];
@@ -116,20 +121,20 @@ const prepararVoz = async (template, inputProps) => {
         lineas.push(null);
         continue;
       }
-      const nombre = 'voz-' + createHash('sha1').update(voz + '|' + limpio).digest('hex') + '.mp3';
+      const nombre = 'voz-' + createHash('sha1').update(voz + '|v2|' + velVoz + '|' + limpio).digest('hex') + '.mp3';
       const ruta = join(SALIDA, nombre);
       if (!existsSync(ruta)) {
         const r = await fetch('https://api.elevenlabs.io/v1/text-to-speech/' + voz + '?output_format=mp3_44100_128', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json', 'xi-api-key': ELEVEN_KEY },
-          body: JSON.stringify({ text: limpio, model_id: 'eleven_flash_v2_5', language_code: 'es', apply_text_normalization: 'on' }),
+          body: JSON.stringify({ text: limpio, model_id: 'eleven_turbo_v2_5', language_code: 'es', apply_text_normalization: 'on', voice_settings: { stability: 0.38, similarity_boost: 0.8, style: 0.4, use_speaker_boost: true, speed: velVoz } }),
           signal: AbortSignal.timeout(45000),
         });
         if (!r.ok) throw new Error('ElevenLabs ' + r.status);
         writeFileSync(ruta, Buffer.from(await r.arrayBuffer()));
       }
       // mp3 de 128 kbps: segundos = bytes * 8 / 128000
-      lineas.push({ url: 'http://127.0.0.1:' + PUERTO + '/audio/' + nombre, seg: Math.round(((statSync(ruta).size * 8) / 128000 / vel) * 100) / 100, vel });
+      lineas.push({ url: 'http://127.0.0.1:' + PUERTO + '/audio/' + nombre, seg: Math.round(((statSync(ruta).size * 8) / 128000 / resto) * 100) / 100, vel: resto });
     }
     if (lineas.some(Boolean)) inputProps.vozLineas = lineas;
   } catch (e) {

@@ -39,7 +39,12 @@ const Historia: React.FC<CarruselPaginaProps> = (p) => {
   return (
     <AbsoluteFill style={{ background: '#0b1020', fontFamily: CUERPO, color: '#fff' }}>
       <Fuentes marca={p.marca} />
-      {/^https?:\/\//.test(p.foto || '') && <Img src={p.foto!} style={{ width: '100%', height: '100%', objectFit: 'cover' }} />}
+      {/^https?:\/\//.test(p.foto || '') && (
+        <>
+          <Img src={p.foto!} style={{ position: 'absolute', width: '100%', height: '100%', objectFit: 'cover', filter: 'blur(40px) brightness(.55)', transform: 'scale(1.2)' }} />
+          <Img src={p.foto!} style={{ width: '100%', height: '100%', objectFit: 'contain' }} />
+        </>
+      )}
       <AbsoluteFill style={{ background: 'linear-gradient(to bottom, rgba(8,12,24,.45) 0%, rgba(8,12,24,0) 28%, rgba(8,12,24,.2) 50%, rgba(8,12,24,.92) 100%)' }} />
       <div style={{ position: 'absolute', top: 210, left: 80, right: 80, fontWeight: 800, fontSize: 32, letterSpacing: 4, color: color.acento }}>{nombre}</div>
       <AbsoluteFill style={{ justifyContent: 'flex-end', padding: '0 80px 330px' }}>

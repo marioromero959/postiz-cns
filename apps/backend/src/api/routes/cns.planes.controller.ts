@@ -281,7 +281,7 @@ export class CnsPlanesController {
             '"formato": "remotion-texto|remotion-fotos|remotion-carrusel|grabar", "gancho": "...", "frases": ["..."], "fotos": [1,2,3], "textos_fotos": ["..."], "paginas": [{"titulo": "...", "texto": "..."}], ' +
             '"busqueda": "...", "busquedas": ["...", "...", "..."], "cierre": "...", "guion": "...", "leyenda": "texto para publicar con el video, con CTA y hashtags si corresponde"}]}. ' +
             'Las frases y textos en pantalla: cortas (máximo 8 palabras), sin emojis. ' +
-            'ORTOGRAFÍA OBLIGATORIA: todo el texto en español rioplatense correcto, con TODAS las tildes y acentos (á é í ó ú), la ñ, la diéresis (ü) y los signos de apertura ¿ ¡ (por ejemplo "Café", "Cómo", "Atención", "¿Querés?"); nunca los omitas ni los reemplaces, porque el texto también se lee en voz alta.',
+            'ORTOGRAFÍA OBLIGATORIA: todo el texto en español rioplatense correcto, con TODAS las tildes y acentos (á é í ó ú), la ñ, la diéresis (ü) y los signos de apertura ¿ ¡ (por ejemplo "Café", "Cómo", "Atención", "¿Querés?"); nunca los omitas ni los reemplaces, porque el texto también se lee en voz alta. TONO: cercano, canchero y natural, como hablaría un argentino joven con un amigo (voseo, frases cortas y con ritmo, sin sonar a locutor ni a publicidad acartonada).',
         },
         {
           role: 'user',
