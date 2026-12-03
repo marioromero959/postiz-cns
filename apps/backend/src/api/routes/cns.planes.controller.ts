@@ -299,7 +299,10 @@ export class CnsPlanesController {
             (op.generarVideos ? '' : ' Esta vez NO se generan videos: todas las piezas tienen que ser "grabar".') +
             ` TIPOS DE CONTENIDO DE ESTE PLAN (obligatorio): ${op.tipos.map((t) => t.toUpperCase()).join(', ')}. Usá ÚNICAMENTE estos formatos: ${op.tipos.flatMap((t) => FORMATOS_DE[t]).map((f) => '"' + f + '"').join(', ')}${op.tipos.length > 1 ? '; repartí las piezas en partes parecidas entre los tipos' : ''}.` +
             (op.tipos.includes('historias')
-              ? ' "remotion-historia" = una historia vertical de unos 10 segundos para Instagram o Facebook: "gancho" + 1 o 2 "frases" muy cortas (máximo 6 palabras) + "cierre"; sirve para avisos, promos del día, preguntas, recordatorios y novedades. No lleva fotos ni páginas.'
+              ? ' "remotion-historia" = una historia vertical de unos 10 segundos para Instagram o Facebook: "gancho" + 1 o 2 "frases" muy cortas (máximo 6 palabras) + "cierre"; sirve para avisos, promos del día, preguntas, recordatorios y novedades.' +
+                (op.imagenes.length
+                  ? ' Las historias se arman con las imágenes elegidas de la biblioteca: en "fotos" poné el número de 1 o 2 imágenes (de la lista de imágenes) y en "textos_fotos" un texto cortísimo (máximo 6 palabras) para cada una.'
+                  : ' No lleva fotos ni páginas.')
               : '') +
             (op.generarVideos && op.duracion ? ` Los videos de Remotion tienen que durar unos ${op.duracion} segundos: ajustá la cantidad de frases y fotos a ese largo.` : ''),
         },
@@ -335,7 +338,8 @@ export class CnsPlanesController {
       const hayStock = pixabayActivo() && !!pz.busqueda?.trim();
       if (formato === 'remotion-fotos' && !hayStock && (ctx.imagenes.length < 2 || !(pz.fotos || []).length)) formato = 'remotion-texto';
       if (formato === 'remotion-carrusel' && (pz.paginas || []).length < 2) formato = 'remotion-texto';
-      if (!op.generarVideos && formato !== 'grabar' && formato !== 'remotion-carrusel') formato = 'grabar';
+      const historiaConImagen = formato === 'remotion-historia' && op.imagenes.length > 0;
+      if (!op.generarVideos && !historiaConImagen && formato !== 'grabar' && formato !== 'remotion-carrusel') formato = 'grabar';
 
       const pieza = await this._prisma.cnsPieza.create({
         data: {
@@ -387,6 +391,11 @@ export class CnsPlanesController {
             .filter(Boolean)
             .slice(0, 6)
             .map((f) => urlInternaMedio(f!.path));
+          if (formato === 'remotion-historia' && op.imagenes.length && !fotosPlan.length) {
+            const n = Math.min(2, ctx.imagenes.length);
+            fotosPlan = Array.from({ length: n }, (_, k) => ctx.imagenes[(i * n + k) % ctx.imagenes.length]).filter(Boolean).map((f) => urlInternaMedio(f!.path));
+          }
+          const historiaFotos = formato === 'remotion-historia' && fotosPlan.length > 0;
           if (formato === 'remotion-fotos' && hayStock) {
             // fotos y videos mezclados: si faltan fotos se completan con stock, y se intercalan 2 clips de video
             if (fotosPlan.length < 2) {
@@ -404,7 +413,7 @@ export class CnsPlanesController {
           // varios clips: uno por cada búsqueda (si la IA no dio varias, se usa la principal)
           const terminos = [...new Set([...(pz.busquedas || []), pz.busqueda || ''].map((x) => String(x || '').trim()).filter(Boolean))].slice(0, 4);
           const clips: { url: string; seg?: number }[] = [];
-          if ((formato === 'remotion-texto' || formato === 'remotion-historia') && hayStock) {
+          if ((formato === 'remotion-texto' || (formato === 'remotion-historia' && !historiaFotos)) && hayStock) {
             for (const t of terminos) {
               const c = (await traerDePixabay('video', 1, t))[0];
               if (c) clips.push(c);
@@ -432,12 +441,13 @@ export class CnsPlanesController {
             });
           } else {
           const video =
-            formato === 'remotion-fotos'
+            formato === 'remotion-fotos' || historiaFotos
               ? await renderRemotion('fotos-con-texto', 'horizontal', {
                   ...comunes,
+                  ...(historiaFotos ? { duracion: '10' } : {}),
                   titulo: pz.gancho,
-                  fotos: fotosPlan,
-                  textos: (pz.textos_fotos || []).join('\n'),
+                  fotos: fotosPlan.slice(0, historiaFotos ? 2 : 6),
+                  textos: (pz.textos_fotos?.length ? pz.textos_fotos : pz.frases || []).join('\n'),
                 }, avance)
               : await renderRemotion('reel-texto', 'horizontal', {
                   ...comunes,
