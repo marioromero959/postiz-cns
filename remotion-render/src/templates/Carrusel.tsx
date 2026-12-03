@@ -42,7 +42,7 @@ const Historia: React.FC<CarruselPaginaProps> = (p) => {
       {/^https?:\/\//.test(p.foto || '') && (
         <>
           <Img src={p.foto!} style={{ position: 'absolute', width: '100%', height: '100%', objectFit: 'cover', filter: 'blur(40px) brightness(.55)', transform: 'scale(1.2)' }} />
-          <Img src={p.foto!} style={{ width: '100%', height: '100%', objectFit: 'contain' }} />
+          <Img src={p.foto!} style={{ position: 'absolute', top: 0, left: 0, width: 1080, height: 1920, objectFit: 'contain' }} />
         </>
       )}
       <AbsoluteFill style={{ background: 'linear-gradient(to bottom, rgba(8,12,24,.45) 0%, rgba(8,12,24,0) 28%, rgba(8,12,24,.2) 50%, rgba(8,12,24,.92) 100%)' }} />

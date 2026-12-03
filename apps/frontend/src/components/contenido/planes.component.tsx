@@ -492,7 +492,8 @@ export const ListaPiezas: FC<{ soloGrabar?: boolean; version: number }> = ({ sol
         </div>
       )}
       {lista.map((p) => {
-        const [etiqueta, color] = ESTADOS[p.estado] || [p.estado, 'bg-gray-500'];
+        const esImagen = p.estado === 'lista' && !!p.mediaPath && !/\.(mp4|mov|webm|m4v)(\?|$)/i.test(p.mediaPath);
+        const [etiqueta, color] = esImagen ? ['Con imagen', 'bg-emerald-500'] : ESTADOS[p.estado] || [p.estado, 'bg-gray-500'];
         const abiertaEsta = abierta === p.id || soloGrabar;
         return (
           <div key={p.id} className="flex flex-col gap-[10px] p-[14px] rounded-[12px] border border-newTableBorder bg-newBgColor">
@@ -535,7 +536,16 @@ export const ListaPiezas: FC<{ soloGrabar?: boolean; version: number }> = ({ sol
                     </div>
                   </div>
                 ) : (
-                  p.mediaPath && <VideoGrande src={p.mediaPath} />
+                  p.mediaPath &&
+                  (/\.(mp4|mov|webm|m4v)(\?|$)/i.test(p.mediaPath) ? (
+                    <VideoGrande src={p.mediaPath} />
+                  ) : (
+                    <div className="flex flex-col gap-[6px] lg:col-span-2 items-center">
+                      <a href={p.mediaPath} target="_blank" rel="noreferrer">
+                        <img src={p.mediaPath} alt={p.titulo} className="max-h-[560px] w-auto max-w-full rounded-[8px] border border-newTableBorder" />
+                      </a>
+                    </div>
+                  ))
                 )}
               </div>
             )}
