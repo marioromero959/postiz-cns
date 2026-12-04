@@ -34,7 +34,8 @@ import {
  * su marca; si necesita a alguien en cámara queda "para grabar" con el guion. En los dos casos se crea un
  * BORRADOR por red elegida (se revisan y aprueban en el calendario; nada se publica solo).
  */
-const MODELO = () => process.env.CNS_CONTENIDO_MODEL || 'openai/gpt-4.1';
+// gpt-4.1-mini sale ~5 veces más barato que gpt-4.1 y alcanza para armar el plan; se puede subir con CNS_CONTENIDO_MODEL
+const MODELO = () => process.env.CNS_CONTENIDO_MODEL || 'openai/gpt-4.1-mini';
 const ZONA = '-03:00';
 
 /** Qué se genera en un plan: reels, carruseles o historias (se puede elegir más de uno). */
@@ -232,7 +233,8 @@ export class CnsPlanesController {
     return {
       metodo: recortar(metodo, 45000),
       fichas: recortar(delCliente.filter((n) => n.tipo === 'ficha'), 15000),
-      ejemplos: recortar(delCliente.filter((n) => n.tipo !== 'ficha'), 20000),
+      // Los ejemplos pesaban 20.000 caracteres en cada plan: con 8.000 alcanza para copiar el estilo sin gastar de más
+      ejemplos: recortar(delCliente.filter((n) => n.tipo !== 'ficha'), 8000),
       imagenes,
     };
   }
@@ -259,7 +261,8 @@ export class CnsPlanesController {
       model: MODELO(),
       response_format: { type: 'json_object' },
       temperature: 0.8,
-      max_tokens: 12000,
+      // Un plan chico no necesita el máximo: se pide lo que hace falta (unos 900 tokens por pieza) con tope de 12.000
+      max_tokens: Math.min(12000, 2500 + total * 900),
       messages: [
         {
           role: 'system',
