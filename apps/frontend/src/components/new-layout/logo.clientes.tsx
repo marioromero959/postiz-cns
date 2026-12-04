@@ -45,7 +45,11 @@ export const LogoClientes = ({ compacto = false }: { compacto?: boolean }) => {
   const caja = useRef<HTMLDivElement>(null);
   const lista = useRef<HTMLDivElement>(null);
   const [pos, setPos] = useState({ top: 0, left: 0 });
-  const { data } = useSWR<ClienteLogo[]>('cns-clientes-logo', async () => (await fetch('/cns/clientes?todos=1')).json());
+  const [nuevo, setNuevo] = useState(false); // mostrando el campo para crear un cliente
+  const [nombreNuevo, setNombreNuevo] = useState('');
+  const [creando, setCreando] = useState(false);
+  const [errorNuevo, setErrorNuevo] = useState('');
+  const { data, mutate } = useSWR<ClienteLogo[]>('cns-clientes-logo', async () => (await fetch('/cns/clientes?todos=1')).json());
   const clientes = Array.isArray(data) ? data : [];
   const actual = activo ? clientes.find((c) => c.id === activo) : null;
 
@@ -58,7 +62,12 @@ export const LogoClientes = ({ compacto = false }: { compacto?: boolean }) => {
     }
   }, [activo, data]);
   useEffect(() => {
-    if (!abierto) return;
+    if (!abierto) {
+      setNuevo(false);
+      setNombreNuevo('');
+      setErrorNuevo('');
+      return;
+    }
     const cerrar = (e: MouseEvent) => {
       const t = e.target as Node;
       if (!caja.current?.contains(t) && !lista.current?.contains(t)) setAbierto(false);
@@ -77,6 +86,28 @@ export const LogoClientes = ({ compacto = false }: { compacto?: boolean }) => {
     elegirClienteActivo(id);
     // se recarga para que todas las pantallas pidan de nuevo sus datos con el cliente elegido
     window.location.reload();
+  };
+
+  const crear = async () => {
+    const nombre = nombreNuevo.trim();
+    if (!nombre || creando) return;
+    setCreando(true);
+    setErrorNuevo('');
+    try {
+      const r = await fetch('/cns/clientes', { method: 'POST', body: JSON.stringify({ nombre }) });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok || !j?.id) {
+        setErrorNuevo('No se pudo crear el cliente');
+        return;
+      }
+      await mutate();
+      // el cliente nuevo queda elegido para conectarle redes y cargarle contenido
+      elegir(j.id);
+    } catch {
+      setErrorNuevo('No se pudo crear el cliente');
+    } finally {
+      setCreando(false);
+    }
   };
 
   const opcion = (c: ClienteLogo | null) => {
@@ -142,6 +173,48 @@ export const LogoClientes = ({ compacto = false }: { compacto?: boolean }) => {
           {opcion(null)}
           {clientes.map((c) => opcion(c))}
           {!clientes.length && <div className="text-[13px] px-[10px] py-[8px] opacity-60">Todavía no hay clientes.</div>}
+          <div className="border-t border-newTableBorder mt-[6px] pt-[6px]">
+            {!nuevo ? (
+              <button
+                type="button"
+                onClick={() => setNuevo(true)}
+                className="flex items-center gap-[10px] w-full text-start px-[10px] py-[8px] rounded-[8px] hover:bg-newBgColor text-[14px] font-[600] text-[#0E82EC]"
+              >
+                <span className="w-[44px] h-[44px] min-w-[44px] rounded-[10px] border border-dashed border-[#0E82EC] flex items-center justify-center text-[22px] leading-none">+</span>
+                Agregar cliente
+              </button>
+            ) : (
+              <form
+                className="flex flex-col gap-[8px] px-[10px] py-[6px]"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  crear();
+                }}
+              >
+                <input
+                  autoFocus
+                  value={nombreNuevo}
+                  onChange={(e) => setNombreNuevo(e.target.value)}
+                  maxLength={80}
+                  placeholder="Nombre del cliente"
+                  className="h-[36px] rounded-[8px] border border-newTableBorder bg-newBgColor px-[10px] text-[14px] outline-none"
+                />
+                {errorNuevo && <div className="text-[12px] text-red-500">{errorNuevo}</div>}
+                <div className="flex justify-end gap-[8px]">
+                  <button type="button" onClick={() => setNuevo(false)} className="h-[32px] px-[12px] rounded-[8px] text-[13px] hover:bg-newBgColor">
+                    Cancelar
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={!nombreNuevo.trim() || creando}
+                    className="h-[32px] px-[14px] rounded-[8px] text-[13px] font-[600] bg-[#0E82EC] text-white disabled:opacity-50"
+                  >
+                    {creando ? 'Creando…' : 'Crear'}
+                  </button>
+                </div>
+              </form>
+            )}
+          </div>
         </div>,
           document.body
         )}
