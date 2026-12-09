@@ -8,6 +8,7 @@ import { getCookieUrlFromDomain } from '@gitroom/helpers/subdomain/subdomain.man
 import { HttpForbiddenException } from '@gitroom/nestjs-libraries/services/exception.filter';
 import { MastraService } from '@gitroom/nestjs-libraries/chat/mastra.service';
 import { setSentryUserContext } from '@gitroom/nestjs-libraries/sentry/initialize.sentry';
+import { aplicarAcceso } from '@gitroom/backend/api/routes/cns.acceso.cliente';
 
 export const removeAuth = (res: Response) => {
   res.cookie('auth', '', {
@@ -122,6 +123,10 @@ export class AuthMiddleware implements NestMiddleware {
         paymentId: setOrg.paymentId,
       });
     } catch (err) {
+      throw new HttpForbiddenException();
+    }
+    // CNS: usuarios limitados a un solo cliente (variable CNS_ACCESO_CLIENTE)
+    if (!aplicarAcceso(req)) {
       throw new HttpForbiddenException();
     }
     next();
