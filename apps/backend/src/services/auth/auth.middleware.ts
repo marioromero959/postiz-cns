@@ -1,4 +1,4 @@
-import { Injectable, NestMiddleware } from '@nestjs/common';
+import { HttpException, Injectable, NestMiddleware } from '@nestjs/common';
 import { Request, Response, NextFunction } from 'express';
 import { AuthService } from '@gitroom/helpers/auth/auth.service';
 import { User } from '@prisma/client';
@@ -127,7 +127,8 @@ export class AuthMiddleware implements NestMiddleware {
     }
     // CNS: usuarios limitados a un solo cliente (variable CNS_ACCESO_CLIENTE)
     if (!aplicarAcceso(req)) {
-      throw new HttpForbiddenException();
+      // 403 simple: HttpForbiddenException cierra la sesión y los sacaba del panel
+      throw new HttpException('Forbidden', 403);
     }
     next();
   }

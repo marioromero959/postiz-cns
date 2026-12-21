@@ -35,7 +35,7 @@ const CERRADAS = [
   /^\/stripe(\/|$)/,
   /^\/oauth(\/|$)/,
   /^\/ads-settings(\/|$)/,
-  /^\/user\/(oauth-app|approved-apps|impersonate|api-key|delete-account|switch|change-org|join-org|organizations)(\/|$)/,
+  /^\/user\/(oauth-app|approved-apps|impersonate|api-key|delete-account|switch|change-org|join-org)(\/|$)/,
 ];
 
 /** Devuelve true si la petición se puede atender; si no, el middleware responde 403. */
