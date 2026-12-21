@@ -7,6 +7,7 @@ import {
   NotFoundException,
   Param,
   Post,
+  Put,
   Query,
 } from '@nestjs/common';
 import { ApiTags } from '@nestjs/swagger';
@@ -142,7 +143,7 @@ export class CnsPlanesController {
       porSemana: Math.max(1, Math.min(7, Number(body.porSemana) || 3)),
       indicaciones: String(body.indicaciones || '').slice(0, 1500),
       generarVideos: body.generarVideos !== false && remotionDisponible(),
-      duracion: [15, 20, 30, 45, 60].includes(Number(body.duracion)) ? Number(body.duracion) : 0,
+      duracion: [15, 20, 30, 45, 60, 90, 120, 180].includes(Number(body.duracion)) ? Number(body.duracion) : 0,
       velocidad: Math.min(2, Math.max(0.8, Number(body.velocidad) || 1.25)),
       imagenes: (Array.isArray(body.imagenes) ? body.imagenes : []).map(String).slice(0, 30),
       tipos: (() => {
@@ -164,7 +165,7 @@ export class CnsPlanesController {
     return resto;
   }
 
-  /** Piezas de los planes. estado: para-grabar | generando | lista | error. */
+  /** Piezas de los planes. estado: para-grabar | generando | lista | error. Incluye cómo está su publicación en el calendario. */
   @Get('/piezas')
   async piezas(
     @GetOrgFromRequest() org: Organization,
@@ -173,11 +174,106 @@ export class CnsPlanesController {
     @Query('estado') estado?: string
   ) {
     cliente = cliente || activo || undefined;
-    return this._prisma.cnsPieza.findMany({
+    const lista = await this._prisma.cnsPieza.findMany({
       where: { orgId: org.id, ...(cliente ? { customerId: cliente } : {}), ...(estado ? { estado } : {}) },
       orderBy: { fecha: 'asc' },
       take: 200,
     });
+    const grupos = lista.flatMap((p) => this.gruposDe(p));
+    const posts = grupos.length
+      ? await this._prisma.post.findMany({
+          where: { group: { in: grupos }, organizationId: org.id, parentPostId: null, deletedAt: null },
+          select: { group: true, state: true, publishDate: true },
+        })
+      : [];
+    return lista.map((p) => {
+      const g = this.gruposDe(p);
+      const suyos = posts.filter((x) => g.includes(x.group));
+      const estadoPub = ['PUBLISHED', 'ERROR', 'QUEUE', 'DRAFT'].find((e) => suyos.some((x) => x.state === e)) || null;
+      const fechaPub = suyos.find((x) => x.state === estadoPub)?.publishDate || null;
+      return { ...p, publicacion: suyos.length ? { estado: estadoPub, fecha: fechaPub, redes: suyos.length } : null };
+    });
+  }
+
+  private gruposDe(p: { grupos: string }): string[] {
+    try {
+      const g = JSON.parse(p.grupos || '[]');
+      return Array.isArray(g) ? g.map(String) : [];
+    } catch {
+      return [];
+    }
+  }
+
+  /** Edita el guion y/o la leyenda de una pieza; la leyenda también se actualiza en sus publicaciones (borrador o programada). */
+  @Put('/piezas/:id')
+  async editarPieza(
+    @GetOrgFromRequest() org: Organization,
+    @Param('id') id: string,
+    @Body() body: { guion?: string; leyenda?: string; titulo?: string }
+  ) {
+    const pieza = await this._prisma.cnsPieza.findFirst({ where: { id, orgId: org.id } });
+    if (!pieza) throw new NotFoundException();
+    const data: { guion?: string; leyenda?: string; titulo?: string } = {};
+    if (typeof body?.guion === 'string') data.guion = body.guion.slice(0, 20000);
+    if (typeof body?.leyenda === 'string') data.leyenda = body.leyenda.slice(0, 5000);
+    if (typeof body?.titulo === 'string' && body.titulo.trim()) data.titulo = body.titulo.trim().slice(0, 200);
+    if (!Object.keys(data).length) throw new BadRequestException('No hay nada para guardar');
+    const actualizada = await this._prisma.cnsPieza.update({ where: { id }, data });
+    const grupos = this.gruposDe(pieza);
+    if (data.leyenda !== undefined && grupos.length) {
+      await this._prisma.post.updateMany({
+        where: { group: { in: grupos }, organizationId: org.id, parentPostId: null, deletedAt: null, state: { in: ['DRAFT', 'QUEUE'] } },
+        data: { content: data.leyenda },
+      });
+    }
+    return actualizada;
+  }
+
+  /** Programa la publicación de la pieza (en todas sus redes) para la fecha y hora dadas: sale sola. */
+  @Post('/piezas/:id/programar')
+  async programar(@GetOrgFromRequest() org: Organization, @Param('id') id: string, @Body() body: { fecha: string }) {
+    const pieza = await this._prisma.cnsPieza.findFirst({ where: { id, orgId: org.id } });
+    if (!pieza) throw new NotFoundException();
+    if (pieza.estado !== 'lista') {
+      throw new BadRequestException(
+        pieza.estado === 'para-grabar' ? 'Primero subí el video grabado de esta pieza' : 'La pieza todavía no está lista'
+      );
+    }
+    const fecha = new Date(body?.fecha || '');
+    if (isNaN(fecha.getTime())) throw new BadRequestException('Elegí una fecha y hora');
+    if (fecha.getTime() < Date.now() + 2 * 60000) throw new BadRequestException('La fecha tiene que ser futura (al menos en unos minutos)');
+    const grupos = this.gruposDe(pieza);
+    if (!grupos.length) throw new BadRequestException('Esta pieza no tiene redes: conectá las redes del cliente y generá el plan de nuevo');
+    const posts = await this._prisma.post.findMany({
+      where: { group: { in: grupos }, organizationId: org.id, parentPostId: null, deletedAt: null },
+    });
+    if (!posts.length) throw new BadRequestException('Los borradores de esta pieza ya no están en el calendario');
+    let hechos = 0;
+    for (const post of posts) {
+      if (post.state === 'PUBLISHED') continue;
+      if (post.state === 'DRAFT') {
+        await this._postsService.changeDate(org.id, post.id, fecha.toISOString(), 'update');
+        await this._postsService.changePostStatus(org.id, post.id, 'schedule');
+      } else {
+        await this._postsService.changeDate(org.id, post.id, fecha.toISOString(), 'schedule', true);
+      }
+      hechos++;
+    }
+    if (!hechos) throw new BadRequestException('Esta pieza ya se publicó');
+    await this._prisma.cnsPieza.update({ where: { id }, data: { fecha } });
+    return { ok: true, programadas: hechos, fecha: fecha.toISOString() };
+  }
+
+  /** Vuelve las publicaciones de la pieza a borrador (se cancela la programación). */
+  @Post('/piezas/:id/borrador')
+  async aBorrador(@GetOrgFromRequest() org: Organization, @Param('id') id: string) {
+    const pieza = await this._prisma.cnsPieza.findFirst({ where: { id, orgId: org.id } });
+    if (!pieza) throw new NotFoundException();
+    const posts = await this._prisma.post.findMany({
+      where: { group: { in: this.gruposDe(pieza) }, organizationId: org.id, parentPostId: null, deletedAt: null, state: 'QUEUE' },
+    });
+    for (const post of posts) await this._postsService.changePostStatus(org.id, post.id, 'draft');
+    return { ok: true, borradores: posts.length };
   }
 
   /** Borra la pieza y sus borradores del calendario. */
@@ -262,7 +358,7 @@ export class CnsPlanesController {
       response_format: { type: 'json_object' },
       temperature: 0.8,
       // Un plan chico no necesita el máximo: se pide lo que hace falta (unos 900 tokens por pieza) con tope de 12.000
-      max_tokens: Math.min(12000, 2500 + total * 900),
+      max_tokens: Math.min(16000, 2500 + total * (900 + (op.duracion > 45 ? Math.round(op.duracion * 4) : 0))),
       messages: [
         {
           role: 'system',
@@ -311,7 +407,8 @@ export class CnsPlanesController {
                   ? ' Las historias se arman con las imágenes elegidas de la biblioteca: en "fotos" poné el número de 1 o 2 imágenes (de la lista de imágenes) y en "textos_fotos" un texto cortísimo (máximo 6 palabras) para cada una.'
                   : ' No lleva fotos ni páginas.')
               : '') +
-            (op.generarVideos && op.duracion ? ` Los videos de Remotion tienen que durar unos ${op.duracion} segundos: ajustá la cantidad de frases y fotos a ese largo.` : ''),
+            (op.generarVideos && op.duracion && op.duracion <= 60 ? ` Los videos de Remotion tienen que durar unos ${op.duracion} segundos: ajustá la cantidad de frases y fotos a ese largo.` : '') +
+            (op.duracion ? ` Los guiones "grabar" tienen que durar unos ${op.duracion} segundos hablados (unas ${Math.round(op.duracion * 2.5)} palabras, a ritmo natural): ajustá el largo del guion a eso, ni más corto ni más largo.` : ''),
         },
       ],
     });

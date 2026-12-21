@@ -32,7 +32,35 @@ interface Pieza {
   error?: string | null;
   grupos: string;
   datos?: string | null;
+  /** cómo están sus publicaciones en el calendario (DRAFT borrador, QUEUE programada, PUBLISHED, ERROR) */
+  publicacion?: { estado: string | null; fecha: string | null; redes: number } | null;
 }
+
+const aLocal = (d: Date) => {
+  const p = (n: number) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}`;
+};
+
+const copiarTexto = async (texto: string): Promise<boolean> => {
+  try {
+    await navigator.clipboard.writeText(texto);
+    return true;
+  } catch {
+    try {
+      const t = document.createElement('textarea');
+      t.value = texto;
+      t.style.position = 'fixed';
+      t.style.opacity = '0';
+      document.body.appendChild(t);
+      t.select();
+      const ok = document.execCommand('copy');
+      document.body.removeChild(t);
+      return ok;
+    } catch {
+      return false;
+    }
+  }
+};
 
 /** Imágenes de un carrusel (se guardan en `datos.medios` al generarlo). */
 const paginasCarrusel = (p: Pieza): string[] => {
@@ -120,6 +148,10 @@ export const GenerarPlan: FC<{ onListo: () => void }> = ({ onListo }) => {
     }
   );
   useEffect(() => setElegidas([]), [cliente]);
+  // los videos de Remotion llegan hasta 60 s; los guiones solos pueden ser más largos
+  useEffect(() => {
+    if (videos && duracion > 60) setDuracion(60);
+  }, [videos]);
   const [plan, setPlan] = useState<{ id: string; estado?: string; etapa?: string; progreso?: number; error?: string; piezas?: number; videos?: number } | null>(null);
   const listaClientes = Array.isArray(clientes) ? clientes : [];
   const redesCliente = useMemo(() => (cuentas?.cuentas || []).find((c) => c.id === cliente)?.redes || [], [cuentas, cliente]);
@@ -327,19 +359,22 @@ export const GenerarPlan: FC<{ onListo: () => void }> = ({ onListo }) => {
         <input type="checkbox" checked={videos} onChange={(e) => setVideos(e.target.checked)} disabled={!!enCurso} />
         Generar con Remotion los videos que se puedan (si no, todo queda para grabar)
       </label>
-      {videos && (
-        <label className="flex flex-col gap-[6px] max-w-[260px]">
-          <span className="text-[14px]">Duración de los videos</span>
-          <select className={campo} value={duracion} onChange={(e) => setDuracion(Number(e.target.value))} disabled={!!enCurso}>
-            <option value={0}>Automática (según el texto)</option>
-            {[15, 20, 30, 45, 60].map((s) => (
-              <option key={s} value={s}>
-                {s} segundos
-              </option>
-            ))}
-          </select>
-        </label>
-      )}
+      <label className="flex flex-col gap-[6px] max-w-[260px]">
+        <span className="text-[14px]">{videos ? 'Duración de los videos y guiones' : 'Duración del guion'}</span>
+        <select className={campo} value={duracion} onChange={(e) => setDuracion(Number(e.target.value))} disabled={!!enCurso}>
+          <option value={0}>Automática (según el texto)</option>
+          {(videos ? [15, 20, 30, 45, 60] : [15, 20, 30, 45, 60, 90, 120, 180]).map((s) => (
+            <option key={s} value={s}>
+              {s >= 90 ? `${s / 60} minutos` : `${s} segundos`}
+            </option>
+          ))}
+        </select>
+        {duracion > 0 && (
+          <span className="text-[12px] opacity-70">
+            El guion se escribe para hablarlo en unos {duracion >= 90 ? `${duracion / 60} minutos` : `${duracion} segundos`} (alrededor de {Math.round(duracion * 2.5)} palabras).
+          </span>
+        )}
+      </label>
       {videos && (
         <label className="flex flex-col gap-[6px] max-w-[260px]">
           <span className="text-[14px]">Velocidad de la voz</span>
@@ -455,6 +490,197 @@ const SubirVideoPieza: FC<{ pieza: Pieza; onListo: () => void }> = ({ pieza, onL
   );
 };
 
+const ETIQUETA_GUION: Record<string, string> = {
+  grabar: 'GUION PARA GRABAR',
+  'remotion-carrusel': 'TEXTO DEL CARRUSEL',
+  'remotion-historia': 'TEXTO DE LA HISTORIA',
+};
+
+/** Detalle de una pieza: guion y leyenda editables a todo el ancho, con copiar, y programación de la subida. */
+const PiezaDetalle: FC<{ pieza: Pieza; onCambio: () => void }> = ({ pieza: p, onCambio }) => {
+  const fetch = useFetch();
+  const toaster = useToaster();
+  const [guion, setGuion] = useState(p.guion || '');
+  const [leyenda, setLeyenda] = useState(p.leyenda || '');
+  const [guardando, setGuardando] = useState(false);
+  const [programando, setProgramando] = useState(false);
+  const inicial = () => {
+    const f = new Date(p.publicacion?.estado === 'QUEUE' && p.publicacion.fecha ? p.publicacion.fecha : p.fecha);
+    if (f.getTime() > Date.now() + 5 * 60000) return aLocal(f);
+    const m = new Date(Date.now() + 86400000);
+    m.setHours(19, 0, 0, 0);
+    return aLocal(m);
+  };
+  const [cuando, setCuando] = useState(inicial);
+  const sucio = guion !== (p.guion || '') || leyenda !== (p.leyenda || '');
+  const pub = p.publicacion;
+  const esVideo = !!p.mediaPath && /\.(mp4|mov|webm|m4v)(\?|$)/i.test(p.mediaPath);
+
+  const copiar = async (texto: string, que: string) => {
+    const ok = await copiarTexto(texto);
+    toaster.show(ok ? `${que} copiado` : 'No se pudo copiar', ok ? 'success' : 'warning');
+  };
+
+  const guardar = async (): Promise<boolean> => {
+    setGuardando(true);
+    const r = await fetch(`/cns/piezas/${p.id}`, { method: 'PUT', body: JSON.stringify({ guion, leyenda }) });
+    setGuardando(false);
+    if (!r.ok) {
+      const j = await r.json().catch(() => ({}));
+      toaster.show(j?.message || 'No se pudo guardar', 'warning');
+      return false;
+    }
+    toaster.show('Cambios guardados', 'success');
+    onCambio();
+    return true;
+  };
+
+  const programar = async () => {
+    if (sucio && !(await guardar())) return;
+    setProgramando(true);
+    const r = await fetch(`/cns/piezas/${p.id}/programar`, { method: 'POST', body: JSON.stringify({ fecha: new Date(cuando).toISOString() }) });
+    setProgramando(false);
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) {
+      toaster.show(j?.message || 'No se pudo programar', 'warning');
+      return;
+    }
+    toaster.show(`Programada en ${j.programadas} red${j.programadas === 1 ? '' : 'es'}: sale sola el ${fechaLarga(j.fecha)}`, 'success');
+    onCambio();
+  };
+
+  const aBorrador = async () => {
+    setProgramando(true);
+    const r = await fetch(`/cns/piezas/${p.id}/borrador`, { method: 'POST' });
+    setProgramando(false);
+    if (!r.ok) {
+      toaster.show('No se pudo cancelar la programación', 'warning');
+      return;
+    }
+    toaster.show('Volvió a borrador: ya no sale sola', 'success');
+    onCambio();
+  };
+
+  const estadoPub =
+    pub?.estado === 'PUBLISHED'
+      ? ['Publicada', 'text-emerald-500']
+      : pub?.estado === 'QUEUE'
+        ? [`Programada para el ${pub.fecha ? fechaLarga(pub.fecha) : ''}: sale sola`, 'text-emerald-500']
+        : pub?.estado === 'ERROR'
+          ? ['Falló al publicar: mirá el calendario', 'text-red-400']
+          : pub?.estado === 'DRAFT'
+            ? ['Borrador en el calendario (no sale hasta que la programes)', 'text-amber-500']
+            : ['Sin redes conectadas: no hay nada para programar', 'text-amber-500'];
+
+  return (
+    <div className="flex flex-col gap-[14px]">
+      <div className="flex flex-col gap-[4px]">
+        <div className="flex items-center justify-between gap-[10px]">
+          <span className="text-[12px] font-[700] opacity-70">{ETIQUETA_GUION[p.formato] || 'TEXTO DEL VIDEO'}</span>
+          <button type="button" className={boton} onClick={() => copiar(guion, 'Guion')}>
+            Copiar guion
+          </button>
+        </div>
+        <textarea
+          className={`${campo} text-[14px] leading-[1.5] resize-y`}
+          value={guion}
+          rows={Math.min(28, Math.max(8, guion.split('\n').length + 2))}
+          onChange={(e) => setGuion(e.target.value)}
+        />
+      </div>
+
+      {p.formato === 'remotion-carrusel' ? (
+        <div className="flex flex-col gap-[6px]">
+          <span className="text-[12px] font-[700] opacity-70">CARRUSEL ({paginasCarrusel(p).length} páginas)</span>
+          <div className="flex gap-[10px] overflow-x-auto pb-[6px]">
+            {paginasCarrusel(p).map((src, i) => (
+              <a key={src} href={src} target="_blank" rel="noreferrer" className="shrink-0">
+                <img src={src} alt={`Página ${i + 1}`} className="h-[170px] w-auto rounded-[8px] border border-newTableBorder" />
+              </a>
+            ))}
+          </div>
+        </div>
+      ) : (
+        p.mediaPath &&
+        (esVideo ? (
+          <VideoGrande src={p.mediaPath} />
+        ) : (
+          <div className="flex flex-col gap-[6px] items-center">
+            <a href={p.mediaPath} target="_blank" rel="noreferrer">
+              <img src={p.mediaPath} alt={p.titulo} className="max-h-[560px] w-auto max-w-full rounded-[8px] border border-newTableBorder" />
+            </a>
+          </div>
+        ))
+      )}
+
+      <div className="flex flex-col gap-[4px]">
+        <div className="flex items-center justify-between gap-[10px]">
+          <span className="text-[12px] font-[700] opacity-70">LEYENDA (el texto que se publica con la pieza)</span>
+          <button type="button" className={boton} onClick={() => copiar(leyenda, 'Texto de la leyenda')}>
+            Copiar leyenda
+          </button>
+        </div>
+        <textarea
+          className={`${campo} text-[14px] leading-[1.5] resize-y`}
+          value={leyenda}
+          rows={Math.min(14, Math.max(4, leyenda.split('\n').length + 2))}
+          onChange={(e) => setLeyenda(e.target.value)}
+        />
+      </div>
+
+      {sucio && (
+        <div className="flex items-center gap-[10px] flex-wrap">
+          <button className={botonPrincipal} onClick={guardar} disabled={guardando}>
+            {guardando ? 'Guardando...' : 'Guardar cambios'}
+          </button>
+          <button
+            className={boton}
+            onClick={() => {
+              setGuion(p.guion || '');
+              setLeyenda(p.leyenda || '');
+            }}
+          >
+            Descartar
+          </button>
+          <span className="text-[12px] opacity-70">La leyenda editada también se actualiza en el calendario.</span>
+        </div>
+      )}
+
+      <div className="flex flex-col gap-[8px] p-[12px] rounded-[10px] border border-newTableBorder">
+        <div className="flex items-center justify-between gap-[10px] flex-wrap">
+          <span className="text-[12px] font-[700] opacity-70">PUBLICACIÓN</span>
+          <span className={`text-[13px] ${estadoPub[1]}`}>{estadoPub[0]}</span>
+        </div>
+        {p.estado !== 'lista' ? (
+          <span className="text-[13px] opacity-70">
+            {p.estado === 'para-grabar' ? 'Subí el video grabado y después la podés programar.' : 'Cuando la pieza esté lista la podés programar.'}
+          </span>
+        ) : !pub ? null : pub.estado === 'PUBLISHED' ? null : (
+          <div className="flex items-end gap-[10px] flex-wrap">
+            <label className="flex flex-col gap-[4px]">
+              <span className="text-[13px]">{pub.estado === 'QUEUE' ? 'Cambiar fecha y hora' : 'Día y hora de subida'}</span>
+              <input type="datetime-local" className={`${campo} !w-auto`} value={cuando} onChange={(e) => setCuando(e.target.value)} />
+            </label>
+            <button className={botonPrincipal} onClick={programar} disabled={programando || guardando || !cuando}>
+              {programando ? 'Programando...' : pub.estado === 'QUEUE' ? 'Cambiar horario' : 'Programar subida'}
+            </button>
+            {pub.estado === 'QUEUE' && (
+              <button className={boton} onClick={aBorrador} disabled={programando}>
+                Cancelar programación
+              </button>
+            )}
+          </div>
+        )}
+        {p.estado === 'lista' && pub && pub.estado !== 'PUBLISHED' && (
+          <span className="text-[12px] opacity-70">
+            Al programarla se publica sola, en las {pub.redes} red{pub.redes === 1 ? '' : 'es'} elegidas, a esa hora (hora de tu computadora).
+          </span>
+        )}
+      </div>
+    </div>
+  );
+};
+
 /** Lista de piezas (todas o solo las de grabar). */
 export const ListaPiezas: FC<{ soloGrabar?: boolean; version: number }> = ({ soloGrabar, version }) => {
   const fetch = useFetch();
@@ -514,41 +740,7 @@ export const ListaPiezas: FC<{ soloGrabar?: boolean; version: number }> = ({ sol
               </div>
             </div>
             {p.error && <span className="text-[12px] text-amber-500">{p.error}</span>}
-            {abiertaEsta && (
-              <div className="grid grid-cols-1 lg:grid-cols-2 gap-[12px]">
-                <div className="flex flex-col gap-[4px]">
-                  <span className="text-[12px] font-[700] opacity-70">{p.formato === 'grabar' ? 'GUION PARA GRABAR' : p.formato === 'remotion-carrusel' ? 'TEXTO DEL CARRUSEL' : p.formato === 'remotion-historia' ? 'TEXTO DE LA HISTORIA' : 'TEXTO DEL VIDEO'}</span>
-                  <div className="text-[13px] whitespace-pre-wrap p-[10px] rounded-[8px] bg-newBgColorInner max-h-[320px] overflow-y-auto">{p.guion}</div>
-                </div>
-                <div className="flex flex-col gap-[4px]">
-                  <span className="text-[12px] font-[700] opacity-70">LEYENDA (va en los borradores)</span>
-                  <div className="text-[13px] whitespace-pre-wrap p-[10px] rounded-[8px] bg-newBgColorInner max-h-[320px] overflow-y-auto">{p.leyenda}</div>
-                </div>
-                {p.formato === 'remotion-carrusel' ? (
-                  <div className="flex flex-col gap-[6px] lg:col-span-2">
-                    <span className="text-[12px] font-[700] opacity-70">CARRUSEL ({paginasCarrusel(p).length} páginas)</span>
-                    <div className="flex gap-[10px] overflow-x-auto pb-[6px]">
-                      {paginasCarrusel(p).map((src, i) => (
-                        <a key={src} href={src} target="_blank" rel="noreferrer" className="shrink-0">
-                          <img src={src} alt={`Página ${i + 1}`} className="h-[170px] w-auto rounded-[8px] border border-newTableBorder" />
-                        </a>
-                      ))}
-                    </div>
-                  </div>
-                ) : (
-                  p.mediaPath &&
-                  (/\.(mp4|mov|webm|m4v)(\?|$)/i.test(p.mediaPath) ? (
-                    <VideoGrande src={p.mediaPath} />
-                  ) : (
-                    <div className="flex flex-col gap-[6px] lg:col-span-2 items-center">
-                      <a href={p.mediaPath} target="_blank" rel="noreferrer">
-                        <img src={p.mediaPath} alt={p.titulo} className="max-h-[560px] w-auto max-w-full rounded-[8px] border border-newTableBorder" />
-                      </a>
-                    </div>
-                  ))
-                )}
-              </div>
-            )}
+            {abiertaEsta && <PiezaDetalle key={p.id} pieza={p} onCambio={() => mutate()} />}
           </div>
         );
       })}
