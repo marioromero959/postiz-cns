@@ -67,7 +67,7 @@ export class IntegrationsController {
   async getCustomers(@GetOrgFromRequest() org: Organization, @Req() req: any) {
     const lista = await this._integrationService.customers(org.id);
     // CNS: un usuario limitado solo ve su cliente
-    return req.clienteForzado ? lista.filter((c: any) => c.id === req.clienteForzado) : lista;
+    return req.clientesPermitidos ? lista.filter((c: any) => req.clientesPermitidos.includes(c.id)) : lista;
   }
 
   @Put('/:id/group')

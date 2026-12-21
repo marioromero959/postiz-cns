@@ -1,4 +1,5 @@
 import {
+  Req,
   BadRequestException,
   Body,
   Controller,
@@ -50,11 +51,13 @@ export class CnsContenidoController {
   async clientes(
     @GetOrgFromRequest() org: Organization,
     @ClienteActivo() activo: string | null,
-    @Query('todos') todos?: string
+    @Query('todos') todos?: string,
+    @Req() req?: any
   ) {
+    const suyos: string[] | undefined = req?.clientesPermitidos;
     // con un cliente elegido en el logo, las pantallas solo ven ese (el selector del logo pide ?todos=1)
     const lista = await this._prisma.customer.findMany({
-      where: { orgId: org.id, deletedAt: null, ...(activo && !todos ? { id: activo } : {}) },
+      where: { orgId: org.id, deletedAt: null, ...(activo && !todos ? { id: activo } : suyos ? { id: { in: suyos } } : {}) },
       orderBy: { name: 'asc' },
       include: {
         cnsMarca: true,
