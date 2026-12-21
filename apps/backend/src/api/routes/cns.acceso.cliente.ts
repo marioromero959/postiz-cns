@@ -49,13 +49,29 @@ export const permitida = (path: string, method: string, forzado: string): boolea
   return true;
 };
 
+/**
+ * Los filtros por cliente también llegan en la URL o en el cuerpo: se pisan con el del usuario.
+ * En Express 5 req.query se vuelve a leer en cada acceso, así que hay que reemplazar la propiedad.
+ */
+const forzarParametros = (req: any, url: string, forzado: string) => {
+  const query: any = { ...(req.query || {}) };
+  delete query.todos; // el selector del logo pide ?todos=1
+  for (const k of ['cliente', 'customer', 'customerId']) {
+    if (k in query) query[k] = forzado;
+    if (req.body && typeof req.body === 'object' && k in req.body) req.body[k] = forzado;
+  }
+  // el cerebro sin filtro mostraría también las notas generales de la agencia
+  if (/\/cns\/cerebro\/?$/.test(url)) query.cliente = forzado;
+  Object.defineProperty(req, 'query', { value: query, writable: true, configurable: true, enumerable: true });
+};
+
 export const aplicarAcceso = (req: any): boolean => {
   const forzado = clienteForzado(req.user?.email);
   if (!forzado) return true;
   const url = String(req.originalUrl || req.url || '').split('?')[0];
   if (!permitida(url, req.method, forzado)) return false;
   req.cookies = { ...(req.cookies || {}), [COOKIE_CLIENTE]: forzado };
-  // el selector del logo pide ?todos=1: para este usuario siempre se ve solo su cliente
-  if (req.query && 'todos' in req.query) delete req.query.todos;
+  req.clienteForzado = forzado;
+  forzarParametros(req, url, forzado);
   return true;
 };

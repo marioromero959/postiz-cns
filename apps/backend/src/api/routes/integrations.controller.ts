@@ -1,4 +1,5 @@
 import {
+  Req,
   Body,
   Controller,
   Delete,
@@ -63,8 +64,10 @@ export class IntegrationsController {
   }
 
   @Get('/customers')
-  getCustomers(@GetOrgFromRequest() org: Organization) {
-    return this._integrationService.customers(org.id);
+  async getCustomers(@GetOrgFromRequest() org: Organization, @Req() req: any) {
+    const lista = await this._integrationService.customers(org.id);
+    // CNS: un usuario limitado solo ve su cliente
+    return req.clienteForzado ? lista.filter((c: any) => c.id === req.clienteForzado) : lista;
   }
 
   @Put('/:id/group')
