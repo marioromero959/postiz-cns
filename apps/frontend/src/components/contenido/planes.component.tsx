@@ -779,6 +779,7 @@ export const ListaPiezas: FC<{ soloGrabar?: boolean; version: number }> = ({ sol
   );
   const [abierta, setAbierta] = useState<string | null>(null);
   const [vista, setVista] = useState<'tarjetas' | 'lista'>('tarjetas');
+  const [porBorrar, setPorBorrar] = useState<Pieza | null>(null);
   useEffect(() => {
     try {
       const v = localStorage.getItem('cns-vista-piezas');
@@ -802,6 +803,13 @@ export const ListaPiezas: FC<{ soloGrabar?: boolean; version: number }> = ({ sol
   const borrar = async (p: Pieza) => {
     if (!(await deleteDialog(`¿Borrar "${p.titulo}" y sus borradores del calendario?`, 'Sí, borrar', 'Borrar pieza', 'Cancelar'))) return;
     await fetch(`/cns/piezas/${p.id}`, { method: 'DELETE' });
+    setAbierta(null);
+    mutate();
+  };
+  // desde la ventana de la pieza se confirma ahí mismo (el diálogo general deformaba la ventana)
+  const borrarConfirmado = async (p: Pieza) => {
+    await fetch(`/cns/piezas/${p.id}`, { method: 'DELETE' });
+    setPorBorrar(null);
     setAbierta(null);
     mutate();
   };
@@ -918,7 +926,7 @@ export const ListaPiezas: FC<{ soloGrabar?: boolean; version: number }> = ({ sol
               </div>
               <div className="flex items-center gap-[8px] shrink-0">
                 {seleccionada.estado === 'para-grabar' && <SubirVideoPieza pieza={seleccionada} onListo={() => mutate()} />}
-                <button className={`${boton} !text-red-400`} onClick={() => borrar(seleccionada)}>
+                <button className={`${boton} !text-red-400`} onClick={() => setPorBorrar(seleccionada)}>
                   Borrar
                 </button>
                 <button className={boton} onClick={() => setAbierta(null)}>
@@ -926,6 +934,17 @@ export const ListaPiezas: FC<{ soloGrabar?: boolean; version: number }> = ({ sol
                 </button>
               </div>
             </div>
+            {porBorrar?.id === seleccionada.id && (
+              <div className="flex items-center gap-[10px] flex-wrap p-[12px] rounded-[10px] border border-red-400/60 bg-red-400/10">
+                <span className="text-[14px]">¿Borrar "{seleccionada.titulo}" y sus borradores del calendario?</span>
+                <button className={`${boton} !text-red-400`} onClick={() => borrarConfirmado(seleccionada)}>
+                  Sí, borrar
+                </button>
+                <button className={boton} onClick={() => setPorBorrar(null)}>
+                  Cancelar
+                </button>
+              </div>
+            )}
             {seleccionada.error && <span className="text-[12px] text-amber-500">{seleccionada.error}</span>}
             <PiezaDetalle key={seleccionada.id} pieza={seleccionada} onCambio={() => mutate()} />
           </div>
