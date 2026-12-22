@@ -57,7 +57,7 @@ export const Fuentes: React.FC<{ marca?: Marca }> = ({ marca }) => {
     if (!url || espera === null) return;
     Promise.all(
       ['Bebas Neue', 'Manrope'].map((familia) =>
-        new FontFace(familia, `url(${url})`).load().then((f) => {
+        new FontFace(familia, `url(${url})`, { weight: '100 900' }).load().then((f) => {
           (document.fonts as any).add(f);
         }),
       ),
@@ -65,7 +65,8 @@ export const Fuentes: React.FC<{ marca?: Marca }> = ({ marca }) => {
       .catch(() => null)
       .finally(() => continueRender(espera));
   }, []);
-  return url ? null : <style>{fuentesCss()}</style>;
+  // con tipografía de marca: solo esa, sin negrita falsa sobre la que ya trae el archivo
+  return url ? <style>{'*{font-synthesis:none}'}</style> : <style>{fuentesCss()}</style>;
 };
 
 export const colores = (tema: string | undefined, acento: string | undefined, marca?: Marca) => {

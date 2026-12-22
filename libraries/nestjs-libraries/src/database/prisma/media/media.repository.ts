@@ -4,7 +4,7 @@ import { SaveMediaInformationDto } from '@gitroom/nestjs-libraries/dtos/media/sa
 
 @Injectable()
 export class MediaRepository {
-  constructor(private _media: PrismaRepository<'media'>) {}
+  constructor(private _media: PrismaRepository<'media' | 'post'>) {}
 
   saveFile(org: string, fileName: string, filePath: string, originalName?: string) {
     return this._media.model.media.create({
@@ -81,6 +81,13 @@ export class MediaRepository {
       where: {
         id,
       },
+    });
+  }
+
+  // CNS: ¿hay publicaciones programadas que todavía usan este archivo?
+  programadasConArchivo(org: string, ruta: string) {
+    return this._media.model.post.count({
+      where: { organizationId: org, deletedAt: null, state: 'QUEUE', image: { contains: ruta } },
     });
   }
 

@@ -32,7 +32,7 @@ export const useMenuItem = () => {
     });
   }, [openModal, t]);
 
-  const firstMenu = [
+  const menuBase = [
     {
       name: isGeneral ? t('calendar', 'Calendar') : t('launches', 'Launches'),
       icon: (
@@ -140,6 +140,14 @@ export const useMenuItem = () => {
     },
     // CNS: Enchufes (Plugs) oculto, no se usa
   ] satisfies MenuItemInterface[] as MenuItemInterface[];
+
+  // CNS: orden del menú: calendario, biblioteca, contenido y después lo demás
+  const ORDEN = ['/launches', '/biblioteca', '/contenido'];
+  const firstMenu = [...menuBase].sort((x, y) => {
+    const i = ORDEN.indexOf(x.path);
+    const j = ORDEN.indexOf(y.path);
+    return (i < 0 ? ORDEN.length : i) - (j < 0 ? ORDEN.length : j);
+  });
 
   const secondMenu = [
     {

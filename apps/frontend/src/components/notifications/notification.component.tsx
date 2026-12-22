@@ -16,7 +16,30 @@ function replaceLinks(text: string) {
     '<a class="cursor-pointer underline font-bold" target="_blank" href="$1">$1</a>'
   );
 }
-export const ShowNotification: FC<{
+export // CNS: las notificaciones se guardan en inglés; se muestran en español
+const TRADUCCIONES: [RegExp, (...m: string[]) => string][] = [
+  [/^We couldn't post to (\S+) for (.+?) because you need to reconnect it\..*$/s, (_, a, b) => `No pudimos publicar en ${a} para ${b} porque hay que reconectar el canal. Volvé a conectarlo e intentá de nuevo.`],
+  [/^We couldn't post to (\S+) for (.+?) because it's disabled\..*$/s, (_, a, b) => `No pudimos publicar en ${a} para ${b} porque el canal está deshabilitado. Habilitalo e intentá de nuevo.`],
+  [/^Your post was sent to (.+?), but we couldn't confirm it was published\. Please check your (.+?) account before posting again to avoid duplicates\.$/s, (_, a, b) => `Tu publicación se envió a ${a}, pero no pudimos confirmar que se publicó. Revisá la cuenta ${b} antes de volver a publicar, para no duplicarla.`],
+  [/^Your post has been published on (\S+) at (.+)$/s, (_, a, b) => `Tu publicación ya salió en ${a}: ${b}`],
+  [/^Your post has been published on (.+)$/s, (_, a) => `Tu publicación ya salió en ${a}`],
+  [/^An error occurred while posting(?: comments)? on (\S+?)(?:: (.+))?$/s, (_, a, b) => `Hubo un error al publicar en ${a}${b ? `: ${b}` : ''}`],
+  [/^Error posting(?: comments)? on (\S+) for (.+)$/s, (_, a, b) => `Error al publicar en ${a} para ${b}`],
+  [/^Could not refresh your (\S+) channel (.*?)\. Please go back to the system and connect it again (.*)$/s, (_, a, b, c) => `No pudimos actualizar tu canal de ${a} (${b}). Volvé al sistema y conectalo de nuevo: ${c}`],
+  [/^Could not refresh your (\S+) channel (.*)$/s, (_, a, b) => `No pudimos actualizar tu canal de ${a}: ${b}`],
+  [/^We couldn't post to (\S+) for (.+)$/s, (_, a, b) => `No pudimos publicar en ${a} para ${b}`],
+  [/^We couldn't confirm your post on (.+)$/s, (_, a) => `No pudimos confirmar tu publicación en ${a}`],
+];
+const traducirNotificacion = (texto: string) => {
+  const limpio = String(texto || '').trim();
+  for (const [re, f] of TRADUCCIONES) {
+    const m = re.exec(limpio);
+    if (m) return f(...(m as unknown as string[]));
+  }
+  return texto;
+};
+
+const ShowNotification: FC<{
   notification: {
     createdAt: string;
     content: string;
@@ -29,7 +52,20 @@ export const ShowNotification: FC<{
   );
   const createdAt = dayjs(notification.createdAt);
   const isWithin24h = dayjs().diff(createdAt, 'hour') < 24;
-  const fullDate = createdAt.format('MMM D, YYYY h:mm A');
+  const fullDate = new Date(notification.createdAt).toLocaleString('es-AR', {
+    day: '2-digit',
+    month: 'short',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+  });
+  const hace = (() => {
+    const m = Math.max(0, dayjs().diff(createdAt, 'minute'));
+    if (m < 1) return 'hace un momento';
+    if (m < 60) return `hace ${m} min`;
+    const h = Math.floor(m / 60);
+    return `hace ${h} hora${h === 1 ? '' : 's'}`;
+  })();
   return (
     <div
       className={clsx(
@@ -40,14 +76,14 @@ export const ShowNotification: FC<{
       <div
         className="break-words"
         dangerouslySetInnerHTML={{
-          __html: replaceLinks(notification.content),
+          __html: replaceLinks(traducirNotificacion(notification.content)),
         }}
       />
       <div
         className="text-[11px] mt-[4px] opacity-60 font-normal"
         title={isWithin24h ? fullDate : undefined}
       >
-        {isWithin24h ? createdAt.fromNow() : fullDate}
+        {isWithin24h ? hace : fullDate}
       </div>
     </div>
   );

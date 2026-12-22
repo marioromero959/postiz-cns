@@ -829,7 +829,15 @@ export const MultiMediaComponent: FC<{
 
               {!!user?.tier?.ai && (
                 <>
-                  <AiImage value={text} onChange={changeMedia} />
+                  {/* CNS: el generador de imágenes interno no se usa; se abre Google Flow */}
+                  <a
+                    href="https://flow.google.com/"
+                    target="_blank"
+                    rel="noreferrer"
+                    className="cursor-pointer h-[30px] rounded-[6px] justify-center items-center flex bg-newColColor px-[8px] text-[10px] font-[600] gap-[5px]"
+                  >
+                    ✨ Imagen con IA (Flow)
+                  </a>
                   <AiVideo value={text} onChange={changeMedia} />
                 </>
               )}

@@ -95,7 +95,21 @@ export class MediaService {
   ) {}
 
   async deleteMedia(org: string, id: string) {
-    return this._mediaRepository.deleteMedia(org, id);
+    const medio = await this._mediaRepository.getMediaById(id);
+    const borrado = await this._mediaRepository.deleteMedia(org, id);
+    // CNS: además de ocultarlo se borra el archivo del servidor para liberar espacio
+    // (salvo que una publicación programada todavía lo necesite)
+    if (medio && medio.organizationId === org && medio.path) {
+      try {
+        if (!(await this._mediaRepository.programadasConArchivo(org, medio.path))) {
+          await this.storage.removeFile(medio.path);
+          if (medio.thumbnail) await this.storage.removeFile(medio.thumbnail).catch(() => null);
+        }
+      } catch (err) {
+        console.error(`No se pudo borrar el archivo ${medio.path}:`, err);
+      }
+    }
+    return borrado;
   }
 
   getMediaById(id: string) {

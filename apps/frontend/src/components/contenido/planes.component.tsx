@@ -1,7 +1,7 @@
 'use client';
 
 // CNS: generar planes de contenido por cliente, ver las piezas y subir el video de las que hay que grabar.
-import { FC, useEffect, useMemo, useRef, useState } from 'react';
+import React, { FC, useEffect, useMemo, useRef, useState } from 'react';
 import useSWR from 'swr';
 import { useFetch } from '@gitroom/helpers/utils/custom.fetch';
 import { useToaster } from '@gitroom/react/toaster/toaster';
@@ -104,6 +104,17 @@ const BARRA: FC<{ progreso: number; error?: boolean }> = ({ progreso, error }) =
     />
   </div>
 );
+
+const esVideoRuta = (r?: string | null) => !!r && /\.(mp4|mov|webm|m4v)(\?|$)/i.test(r);
+
+/** Vista en miniatura de una pieza (imagen, video o un recuadro con el tipo). */
+const Miniatura: FC<{ pieza: Pieza; className?: string }> = ({ pieza, className = '' }) => {
+  const base = `${className} shrink-0 overflow-hidden bg-black/20 border border-newTableBorder flex items-center justify-center`;
+  const src = paginasCarrusel(pieza)[0] || pieza.mediaPath;
+  if (src && esVideoRuta(src)) return <div className={base}><video src={`${src}#t=0.5`} preload="metadata" muted playsInline className="w-full h-full object-cover" /></div>;
+  if (src) return <div className={base}><img src={src} alt="" loading="lazy" className="w-full h-full object-cover" /></div>;
+  return <div className={`${base} text-[10px] opacity-60 text-center p-[4px]`}>{pieza.estado === 'generando' ? 'Generando…' : pieza.estado === 'para-grabar' ? 'Para grabar' : 'Sin imagen'}</div>;
+};
 
 const ESTADOS: Record<string, [string, string]> = {
   'para-grabar': ['Para grabar', 'bg-amber-500'],
@@ -209,8 +220,16 @@ export const GenerarPlan: FC<{ onListo: () => void }> = ({ onListo }) => {
   };
 
   const enCurso = plan && plan.estado !== 'listo' && plan.estado !== 'error';
+  // las piezas del plan a medida que se van generando (las últimas, arriba)
+  const { data: generadas } = useSWR<Pieza[]>(
+    plan?.id ? `plan-piezas-${plan.id}-${plan.estado}-${plan.piezas || 0}-${Math.round((plan.progreso || 0) / 5)}` : null,
+    async () => (await fetch(`/cns/piezas?${new URLSearchParams({ plan: plan!.id, ...(cliente ? { cliente } : {}) })}`)).json(),
+    { refreshInterval: enCurso ? 4000 : 0 }
+  );
+  const piezasPlan = Array.isArray(generadas) ? generadas : [];
   return (
-    <div className="flex flex-col gap-[16px] max-w-[760px]">
+    <div className="grid grid-cols-1 xl:grid-cols-2 gap-x-[32px] gap-y-[16px] w-full items-start">
+    <div className="flex flex-col gap-[16px] min-w-0">
       <div className="text-[13px] opacity-70">
         La IA arma el plan con tu método y el material del cliente. Lo que se puede hacer sin persona en cámara lo
         genera con Remotion (con la marca del cliente); lo demás queda <b>para grabar</b> con su guion. Todo entra al
@@ -271,22 +290,67 @@ export const GenerarPlan: FC<{ onListo: () => void }> = ({ onListo }) => {
               }`}
             >
               <input
-                type="checkbox"
+                type="radio"
+                name="tipo-plan"
                 checked={tipos.includes(t.id)}
                 disabled={!!enCurso}
-                onChange={(e) => {
-                  const nuevos = e.target.checked ? [...tipos, t.id] : tipos.filter((x) => x !== t.id);
-                  if (nuevos.length) setTipos(nuevos);
-                }}
+                onChange={() => setTipos([t.id])}
               />
               {t.nombre}
             </label>
           ))}
         </div>
-        <span className="text-[12px] opacity-70">
-          {tipos.length > 1 ? 'Las piezas del plan se reparten entre los tipos elegidos.' : 'Todas las piezas del plan van a ser de este tipo.'}
-        </span>
+        <span className="text-[12px] opacity-70">Todas las piezas del plan van a ser de este tipo.</span>
       </div>
+      <label className="flex items-center gap-[10px] text-[14px] cursor-pointer">
+        <input type="checkbox" checked={videos} onChange={(e) => setVideos(e.target.checked)} disabled={!!enCurso} />
+        Generar con Remotion los videos que se puedan (si no, todo queda para grabar)
+      </label>
+      <label className="flex flex-col gap-[6px] max-w-[260px]">
+        <span className="text-[14px]">{videos ? 'Duración de los videos y guiones' : 'Duración del guion'}</span>
+        <select className={campo} value={duracion} onChange={(e) => setDuracion(Number(e.target.value))} disabled={!!enCurso}>
+          <option value={0}>Automática (según el texto)</option>
+          {(videos ? [15, 20, 30, 45, 60] : [15, 20, 30, 45, 60, 90, 120, 180]).map((s) => (
+            <option key={s} value={s}>
+              {s >= 90 ? `${s / 60} minutos` : `${s} segundos`}
+            </option>
+          ))}
+        </select>
+        {duracion > 0 && (
+          <span className="text-[12px] opacity-70">
+            El guion se escribe para hablarlo en unos {duracion >= 90 ? `${duracion / 60} minutos` : `${duracion} segundos`} (alrededor de {Math.round(duracion * 2.5)} palabras).
+          </span>
+        )}
+      </label>
+      {videos && (
+        <label className="flex flex-col gap-[6px] max-w-[260px]">
+          <span className="text-[14px]">Velocidad de la voz</span>
+          <select className={campo} value={velocidad} onChange={(e) => setVelocidad(Number(e.target.value))} disabled={!!enCurso}>
+            {[1, 1.1, 1.25, 1.4, 1.5, 1.75, 2].map((v) => (
+              <option key={v} value={v}>
+                {v === 1 ? 'Normal (1x)' : v === 1.25 ? '1.25x (recomendada)' : `${v}x`}
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
+      <label className="flex flex-col gap-[6px]">
+        <span className="text-[14px]">Indicaciones para este plan (opcional)</span>
+        <textarea
+          className={campo}
+          rows={3}
+          value={indicaciones}
+          onChange={(e) => setIndicaciones(e.target.value)}
+          disabled={!!enCurso}
+        />
+      </label>
+      <div>
+        <button className={botonPrincipal} disabled={!!enCurso || !cliente} onClick={empezar}>
+          {enCurso ? 'Generando...' : 'Generar plan'}
+        </button>
+      </div>
+    </div>
+    <div className="flex flex-col gap-[16px] min-w-0">
       <div className="flex flex-col gap-[8px]">
         <div className="flex items-center justify-between gap-[10px] flex-wrap">
           <span className="text-[14px]">Imágenes de la biblioteca para los videos</span>
@@ -297,7 +361,7 @@ export const GenerarPlan: FC<{ onListo: () => void }> = ({ onListo }) => {
           )}
         </div>
         {biblioteca && biblioteca.length > 0 ? (
-          <div className="grid grid-cols-4 sm:grid-cols-6 md:grid-cols-8 gap-[6px] max-h-[220px] overflow-y-auto pe-[4px]">
+          <div className="grid grid-cols-4 sm:grid-cols-6 gap-[6px] max-h-[320px] overflow-y-auto pe-[4px]">
             {biblioteca.map((m) => {
               const orden = elegidas.indexOf(m.id);
               return (
@@ -355,48 +419,6 @@ export const GenerarPlan: FC<{ onListo: () => void }> = ({ onListo }) => {
           </span>
         )}
       </div>
-      <label className="flex items-center gap-[10px] text-[14px] cursor-pointer">
-        <input type="checkbox" checked={videos} onChange={(e) => setVideos(e.target.checked)} disabled={!!enCurso} />
-        Generar con Remotion los videos que se puedan (si no, todo queda para grabar)
-      </label>
-      <label className="flex flex-col gap-[6px] max-w-[260px]">
-        <span className="text-[14px]">{videos ? 'Duración de los videos y guiones' : 'Duración del guion'}</span>
-        <select className={campo} value={duracion} onChange={(e) => setDuracion(Number(e.target.value))} disabled={!!enCurso}>
-          <option value={0}>Automática (según el texto)</option>
-          {(videos ? [15, 20, 30, 45, 60] : [15, 20, 30, 45, 60, 90, 120, 180]).map((s) => (
-            <option key={s} value={s}>
-              {s >= 90 ? `${s / 60} minutos` : `${s} segundos`}
-            </option>
-          ))}
-        </select>
-        {duracion > 0 && (
-          <span className="text-[12px] opacity-70">
-            El guion se escribe para hablarlo en unos {duracion >= 90 ? `${duracion / 60} minutos` : `${duracion} segundos`} (alrededor de {Math.round(duracion * 2.5)} palabras).
-          </span>
-        )}
-      </label>
-      {videos && (
-        <label className="flex flex-col gap-[6px] max-w-[260px]">
-          <span className="text-[14px]">Velocidad de la voz</span>
-          <select className={campo} value={velocidad} onChange={(e) => setVelocidad(Number(e.target.value))} disabled={!!enCurso}>
-            {[1, 1.1, 1.25, 1.4, 1.5, 1.75, 2].map((v) => (
-              <option key={v} value={v}>
-                {v === 1 ? 'Normal (1x)' : v === 1.25 ? '1.25x (recomendada)' : `${v}x`}
-              </option>
-            ))}
-          </select>
-        </label>
-      )}
-      <label className="flex flex-col gap-[6px]">
-        <span className="text-[14px]">Indicaciones para este plan (opcional)</span>
-        <textarea
-          className={campo}
-          rows={3}
-          value={indicaciones}
-          onChange={(e) => setIndicaciones(e.target.value)}
-          disabled={!!enCurso}
-        />
-      </label>
       {plan && (
         <div className="flex flex-col gap-[6px] p-[12px] rounded-[10px] border border-[#0E82EC]/30">
           <div className="flex justify-between text-[13px]">
@@ -411,11 +433,27 @@ export const GenerarPlan: FC<{ onListo: () => void }> = ({ onListo }) => {
           )}
         </div>
       )}
-      <div>
-        <button className={botonPrincipal} disabled={!!enCurso || !cliente} onClick={empezar}>
-          {enCurso ? 'Generando...' : 'Generar plan'}
-        </button>
-      </div>
+      {piezasPlan.length > 0 && (
+        <div className="flex flex-col gap-[8px]">
+          <span className="text-[14px]">Piezas generadas ({piezasPlan.length}) · las últimas, arriba</span>
+          <div className="flex flex-col gap-[6px] max-h-[420px] overflow-y-auto pe-[4px]">
+            {piezasPlan.map((pz) => {
+              const [et, col] = ESTADOS[pz.estado] || [pz.estado, 'bg-gray-500'];
+              return (
+                <div key={pz.id} className="flex items-center gap-[10px] p-[8px] rounded-[8px] border border-newTableBorder">
+                  <Miniatura pieza={pz} className="w-[44px] h-[56px] rounded-[6px]" />
+                  <div className="flex flex-col min-w-0 flex-1">
+                    <span className="text-[13px] font-[600] truncate">{pz.titulo}</span>
+                    <span className="text-[11px] opacity-60">{fechaLarga(pz.fecha)}</span>
+                  </div>
+                  <span className={`text-[11px] px-[8px] py-[2px] rounded-full text-white ${col}`}>{et}</span>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
+    </div>
     </div>
   );
 };
@@ -549,6 +587,19 @@ const PiezaDetalle: FC<{ pieza: Pieza; onCambio: () => void }> = ({ pieza: p, on
     onCambio();
   };
 
+  const crearBorradores = async () => {
+    setProgramando(true);
+    const r = await fetch(`/cns/piezas/${p.id}/redes`, { method: 'POST' });
+    setProgramando(false);
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) {
+      toaster.show(j?.message || 'No se pudieron crear los borradores', 'warning');
+      return;
+    }
+    toaster.show(`Listo: borrador en ${j.redes} red${j.redes === 1 ? '' : 'es'} (mirá el calendario)`, 'success');
+    onCambio();
+  };
+
   const aBorrador = async () => {
     setProgramando(true);
     const r = await fetch(`/cns/piezas/${p.id}/borrador`, { method: 'POST' });
@@ -570,7 +621,7 @@ const PiezaDetalle: FC<{ pieza: Pieza; onCambio: () => void }> = ({ pieza: p, on
           ? ['Falló al publicar: mirá el calendario', 'text-red-400']
           : pub?.estado === 'DRAFT'
             ? ['Borrador en el calendario (no sale hasta que la programes)', 'text-amber-500']
-            : ['Sin redes conectadas: no hay nada para programar', 'text-amber-500'];
+            : ['Todavía no está en el calendario: se crea al programarla', 'text-amber-500'];
 
   return (
     <div className="flex flex-col gap-[14px]">
@@ -655,16 +706,21 @@ const PiezaDetalle: FC<{ pieza: Pieza; onCambio: () => void }> = ({ pieza: p, on
           <span className="text-[13px] opacity-70">
             {p.estado === 'para-grabar' ? 'Subí el video grabado y después la podés programar.' : 'Cuando la pieza esté lista la podés programar.'}
           </span>
-        ) : !pub ? null : pub.estado === 'PUBLISHED' ? null : (
+        ) : pub?.estado === 'PUBLISHED' ? null : (
           <div className="flex items-end gap-[10px] flex-wrap">
             <label className="flex flex-col gap-[4px]">
-              <span className="text-[13px]">{pub.estado === 'QUEUE' ? 'Cambiar fecha y hora' : 'Día y hora de subida'}</span>
+              <span className="text-[13px]">{pub?.estado === 'QUEUE' ? 'Cambiar fecha y hora' : 'Día y hora de subida'}</span>
               <input type="datetime-local" className={`${campo} !w-auto`} value={cuando} onChange={(e) => setCuando(e.target.value)} />
             </label>
             <button className={botonPrincipal} onClick={programar} disabled={programando || guardando || !cuando}>
-              {programando ? 'Programando...' : pub.estado === 'QUEUE' ? 'Cambiar horario' : 'Programar subida'}
+              {programando ? 'Programando...' : pub?.estado === 'QUEUE' ? 'Cambiar horario' : 'Programar subida'}
             </button>
-            {pub.estado === 'QUEUE' && (
+            {!pub && (
+              <button className={boton} onClick={crearBorradores} disabled={programando}>
+                Crear borradores en sus redes
+              </button>
+            )}
+            {pub?.estado === 'QUEUE' && (
               <button className={boton} onClick={aBorrador} disabled={programando}>
                 Cancelar programación
               </button>
@@ -676,12 +732,17 @@ const PiezaDetalle: FC<{ pieza: Pieza; onCambio: () => void }> = ({ pieza: p, on
             Al programarla se publica sola, en las {pub.redes} red{pub.redes === 1 ? '' : 'es'} elegidas, a esa hora (hora de tu computadora).
           </span>
         )}
+        {p.estado === 'lista' && !pub && (
+          <span className="text-[12px] opacity-70">
+            Se publica en las redes que el cliente tiene conectadas ahora (esta pieza se generó antes de conectarlas).
+          </span>
+        )}
       </div>
     </div>
   );
 };
 
-/** Lista de piezas (todas o solo las de grabar). */
+/** Lista de piezas (todas o solo las de grabar), en tarjetas en miniatura o en lista. */
 export const ListaPiezas: FC<{ soloGrabar?: boolean; version: number }> = ({ soloGrabar, version }) => {
   const fetch = useFetch();
   const { data: clientes } = useSWR<Cliente[]>('cns-clientes', async () => (await fetch('/cns/clientes')).json());
@@ -690,18 +751,39 @@ export const ListaPiezas: FC<{ soloGrabar?: boolean; version: number }> = ({ sol
     (await fetch(`/cns/piezas?${new URLSearchParams({ ...(cliente ? { cliente } : {}), ...(soloGrabar ? { estado: 'para-grabar' } : {}) })}`)).json()
   );
   const [abierta, setAbierta] = useState<string | null>(null);
+  const [vista, setVista] = useState<'tarjetas' | 'lista'>('tarjetas');
+  useEffect(() => {
+    try {
+      const v = localStorage.getItem('cns-vista-piezas');
+      if (v === 'lista' || v === 'tarjetas') setVista(v);
+    } catch {}
+  }, []);
+  const cambiarVista = (v: 'tarjetas' | 'lista') => {
+    setVista(v);
+    setAbierta(null);
+    try {
+      localStorage.setItem('cns-vista-piezas', v);
+    } catch {}
+  };
   const lista = Array.isArray(data) ? data : [];
   const nombreCliente = (id: string) => (Array.isArray(clientes) ? clientes : []).find((c) => c.id === id)?.nombre || '';
+  const infoEstado = (p: Pieza): [string, string] => {
+    const esImagen = p.estado === 'lista' && !!p.mediaPath && !esVideoRuta(p.mediaPath);
+    return esImagen ? ['Con imagen', 'bg-emerald-500'] : ESTADOS[p.estado] || [p.estado, 'bg-gray-500'];
+  };
 
   const borrar = async (p: Pieza) => {
     if (!(await deleteDialog(`¿Borrar "${p.titulo}" y sus borradores del calendario?`, 'Sí, borrar', 'Borrar pieza', 'Cancelar'))) return;
     await fetch(`/cns/piezas/${p.id}`, { method: 'DELETE' });
+    setAbierta(null);
     mutate();
   };
+  const seleccionada = lista.find((p) => p.id === abierta) || null;
+  const alto = (e: React.MouseEvent) => e.stopPropagation();
 
   return (
     <div className="flex flex-col gap-[12px]">
-      <div className="flex items-center gap-[10px]">
+      <div className="flex items-center gap-[10px] flex-wrap">
         <select className={`${campo} !w-auto`} value={cliente} onChange={(e) => setCliente(e.target.value)}>
           <option value="">Todos los clientes</option>
           {(Array.isArray(clientes) ? clientes : []).map((c) => (
@@ -711,39 +793,117 @@ export const ListaPiezas: FC<{ soloGrabar?: boolean; version: number }> = ({ sol
           ))}
         </select>
         <span className="text-[13px] opacity-60">{lista.length} piezas</span>
+        {!soloGrabar && (
+          <div className="ms-auto flex gap-[4px] p-[3px] rounded-[8px] bg-newBgColor border border-newTableBorder">
+            {(
+              [
+                ['tarjetas', 'Tarjetas'],
+                ['lista', 'Lista'],
+              ] as const
+            ).map(([id, nombre]) => (
+              <button
+                key={id}
+                onClick={() => cambiarVista(id)}
+                className={`h-[28px] px-[12px] rounded-[6px] text-[12px] font-[600] ${vista === id ? 'bg-[#0E82EC] text-white' : 'hover:text-[#0E82EC]'}`}
+              >
+                {nombre}
+              </button>
+            ))}
+          </div>
+        )}
       </div>
       {!lista.length && (
         <div className="opacity-60 text-[14px] py-[30px] text-center">
           {soloGrabar ? 'No hay nada pendiente de grabar.' : 'Todavía no hay piezas. Generá un plan.'}
         </div>
       )}
-      {lista.map((p) => {
-        const esImagen = p.estado === 'lista' && !!p.mediaPath && !/\.(mp4|mov|webm|m4v)(\?|$)/i.test(p.mediaPath);
-        const [etiqueta, color] = esImagen ? ['Con imagen', 'bg-emerald-500'] : ESTADOS[p.estado] || [p.estado, 'bg-gray-500'];
-        const abiertaEsta = abierta === p.id || soloGrabar;
-        return (
-          <div key={p.id} className="flex flex-col gap-[10px] p-[14px] rounded-[12px] border border-newTableBorder bg-newBgColor">
-            <div className="flex flex-wrap items-center gap-[10px] justify-between">
-              <div className="flex items-center gap-[10px] min-w-0">
-                <span className={`text-[11px] px-[8px] py-[2px] rounded-full text-white ${color}`}>{etiqueta}</span>
-                <span className="text-[12px] opacity-60 shrink-0">{fechaLarga(p.fecha)}</span>
-                {!cliente && <span className="text-[12px] opacity-60 shrink-0">· {nombreCliente(p.customerId)}</span>}
-                <button className="text-[14px] font-[600] truncate text-start" onClick={() => setAbierta(abierta === p.id ? null : p.id)}>
-                  {p.titulo}
-                </button>
+
+      {vista === 'tarjetas' && !soloGrabar ? (
+        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 2xl:grid-cols-6 gap-[12px]">
+          {lista.map((p) => {
+            const [etiqueta, color] = infoEstado(p);
+            return (
+              <div
+                key={p.id}
+                role="button"
+                tabIndex={0}
+                onClick={() => setAbierta(p.id)}
+                onKeyDown={(e) => e.key === 'Enter' && setAbierta(p.id)}
+                className="flex flex-col rounded-[12px] border border-newTableBorder bg-newBgColor overflow-hidden cursor-pointer hover:border-[#0E82EC] transition-colors"
+              >
+                <div className="relative">
+                  <Miniatura pieza={p} className="w-full aspect-[9/12] !border-0" />
+                  <span className={`absolute top-[6px] start-[6px] text-[11px] px-[8px] py-[2px] rounded-full text-white ${color}`}>{etiqueta}</span>
+                </div>
+                <div className="flex flex-col gap-[2px] p-[10px]">
+                  <span className="text-[13px] font-[600] line-clamp-2">{p.titulo}</span>
+                  <span className="text-[11px] opacity-60">
+                    {fechaLarga(p.fecha)}
+                    {!cliente && nombreCliente(p.customerId) ? ` · ${nombreCliente(p.customerId)}` : ''}
+                  </span>
+                  {p.error && <span className="text-[11px] text-amber-500 line-clamp-2">{p.error}</span>}
+                </div>
               </div>
-              <div className="flex items-center gap-[8px]">
-                {p.estado === 'para-grabar' && <SubirVideoPieza pieza={p} onListo={() => mutate()} />}
-                <button className={`${boton} !text-red-400`} onClick={() => borrar(p)}>
+            );
+          })}
+        </div>
+      ) : (
+        lista.map((p) => {
+          const [etiqueta, color] = infoEstado(p);
+          const abiertaEsta = abierta === p.id || soloGrabar;
+          return (
+            <div key={p.id} className="flex flex-col gap-[10px] p-[14px] rounded-[12px] border border-newTableBorder bg-newBgColor">
+              <div
+                className="flex flex-wrap items-center gap-[10px] justify-between cursor-pointer"
+                onClick={() => !soloGrabar && setAbierta(abierta === p.id ? null : p.id)}
+              >
+                <div className="flex items-center gap-[10px] min-w-0">
+                  <Miniatura pieza={p} className="w-[40px] h-[52px] rounded-[6px]" />
+                  <span className={`text-[11px] px-[8px] py-[2px] rounded-full text-white ${color}`}>{etiqueta}</span>
+                  <span className="text-[12px] opacity-60 shrink-0">{fechaLarga(p.fecha)}</span>
+                  {!cliente && <span className="text-[12px] opacity-60 shrink-0">· {nombreCliente(p.customerId)}</span>}
+                  <span className="text-[14px] font-[600] truncate text-start">{p.titulo}</span>
+                </div>
+                <div className="flex items-center gap-[8px]" onClick={alto}>
+                  {p.estado === 'para-grabar' && <SubirVideoPieza pieza={p} onListo={() => mutate()} />}
+                  <button className={`${boton} !text-red-400`} onClick={() => borrar(p)}>
+                    Borrar
+                  </button>
+                </div>
+              </div>
+              {p.error && <span className="text-[12px] text-amber-500">{p.error}</span>}
+              {abiertaEsta && <PiezaDetalle key={p.id} pieza={p} onCambio={() => mutate()} />}
+            </div>
+          );
+        })
+      )}
+
+      {seleccionada && vista === 'tarjetas' && !soloGrabar && (
+        <div className="fixed inset-0 z-[500] bg-black/60 flex items-start justify-center p-[12px] md:p-[32px] overflow-y-auto" onClick={() => setAbierta(null)}>
+          <div className="w-full max-w-[1100px] rounded-[14px] bg-newBgColorInner border border-newTableBorder p-[18px] md:p-[24px] flex flex-col gap-[14px]" onClick={alto}>
+            <div className="flex items-start justify-between gap-[10px]">
+              <div className="flex flex-col min-w-0">
+                <span className="text-[18px] font-[700]">{seleccionada.titulo}</span>
+                <span className="text-[12px] opacity-60">
+                  {fechaLarga(seleccionada.fecha)}
+                  {nombreCliente(seleccionada.customerId) ? ` · ${nombreCliente(seleccionada.customerId)}` : ''} · {infoEstado(seleccionada)[0]}
+                </span>
+              </div>
+              <div className="flex items-center gap-[8px] shrink-0">
+                {seleccionada.estado === 'para-grabar' && <SubirVideoPieza pieza={seleccionada} onListo={() => mutate()} />}
+                <button className={`${boton} !text-red-400`} onClick={() => borrar(seleccionada)}>
                   Borrar
+                </button>
+                <button className={boton} onClick={() => setAbierta(null)}>
+                  Cerrar
                 </button>
               </div>
             </div>
-            {p.error && <span className="text-[12px] text-amber-500">{p.error}</span>}
-            {abiertaEsta && <PiezaDetalle key={p.id} pieza={p} onCambio={() => mutate()} />}
+            {seleccionada.error && <span className="text-[12px] text-amber-500">{seleccionada.error}</span>}
+            <PiezaDetalle key={seleccionada.id} pieza={seleccionada} onCambio={() => mutate()} />
           </div>
-        );
-      })}
+        </div>
+      )}
     </div>
   );
 };

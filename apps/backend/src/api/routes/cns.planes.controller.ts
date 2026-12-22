@@ -171,12 +171,14 @@ export class CnsPlanesController {
     @GetOrgFromRequest() org: Organization,
     @ClienteActivo() activo: string | null,
     @Query('cliente') cliente?: string,
-    @Query('estado') estado?: string
+    @Query('estado') estado?: string,
+    @Query('plan') plan?: string
   ) {
     cliente = cliente || activo || undefined;
+    // las últimas generadas arriba de todo
     const lista = await this._prisma.cnsPieza.findMany({
-      where: { orgId: org.id, ...(cliente ? { customerId: cliente } : {}), ...(estado ? { estado } : {}) },
-      orderBy: { fecha: 'asc' },
+      where: { orgId: org.id, ...(cliente ? { customerId: cliente } : {}), ...(estado ? { estado } : {}), ...(plan ? { plan } : {}) },
+      orderBy: { createdAt: 'desc' },
       take: 200,
     });
     const grupos = lista.flatMap((p) => this.gruposDe(p));
@@ -276,13 +278,13 @@ export class CnsPlanesController {
     const fecha = new Date(body?.fecha || '');
     if (isNaN(fecha.getTime())) throw new BadRequestException('Elegí una fecha y hora');
     if (fecha.getTime() < Date.now() + 2 * 60000) throw new BadRequestException('La fecha tiene que ser futura (al menos en unos minutos)');
-    const posts = await this.postsDe(org.id, pieza);
+    let posts = await this.postsDe(org.id, pieza);
     if (!posts.length) {
-      throw new BadRequestException(
-        this.gruposDe(pieza).length || pieza.redes !== '[]'
-          ? 'No encuentro los borradores de esta pieza en el calendario (¿se borraron?)'
-          : 'Esta pieza no tiene redes: conectá las redes del cliente y generá el plan de nuevo'
-      );
+      // la pieza se generó cuando el cliente no tenía redes (o se borraron sus borradores): se crean con las redes de hoy
+      const creados = await this.crearBorradores(org, pieza);
+      if (!creados) throw new BadRequestException('Este cliente no tiene redes conectadas: conectalas y volvé a intentar');
+      posts = await this.postsDe(org.id, (await this._prisma.cnsPieza.findFirst({ where: { id, orgId: org.id } }))!);
+      if (!posts.length) throw new BadRequestException('No se pudieron crear los borradores de esta pieza');
     }
     let hechos = 0;
     for (const post of posts) {
@@ -298,6 +300,70 @@ export class CnsPlanesController {
     if (!hechos) throw new BadRequestException('Esta pieza ya se publicó');
     await this._prisma.cnsPieza.update({ where: { id }, data: { fecha } });
     return { ok: true, programadas: hechos, fecha: fecha.toISOString() };
+  }
+
+  /** Crea los borradores de la pieza en las redes que el cliente tiene conectadas ahora. */
+  @Post('/piezas/:id/redes')
+  async conectarRedes(@GetOrgFromRequest() org: Organization, @Param('id') id: string) {
+    const pieza = await this._prisma.cnsPieza.findFirst({ where: { id, orgId: org.id } });
+    if (!pieza) throw new NotFoundException();
+    if ((await this.postsDe(org.id, pieza)).length) return { ok: true, redes: 0, yaTenia: true };
+    const creados = await this.crearBorradores(org, pieza);
+    if (!creados) throw new BadRequestException('Este cliente no tiene redes conectadas todavía');
+    return { ok: true, redes: creados };
+  }
+
+  private async crearBorradores(
+    org: Organization,
+    pieza: { id: string; customerId: string; formato: string; fecha: Date; leyenda: string; titulo: string; mediaPath: string | null; datos: string | null }
+  ): Promise<number> {
+    const redes = await this._prisma.integration.findMany({
+      where: { organizationId: org.id, customerId: pieza.customerId, deletedAt: null, disabled: false, inBetweenSteps: false },
+    });
+    if (!redes.length) return 0;
+    let rutas: string[] = [];
+    try {
+      const m = JSON.parse(pieza.datos || '{}').medios;
+      rutas = Array.isArray(m) && m.length ? m : pieza.mediaPath ? [pieza.mediaPath] : [];
+    } catch {
+      rutas = pieza.mediaPath ? [pieza.mediaPath] : [];
+    }
+    const medios = rutas.length
+      ? await this._prisma.media.findMany({ where: { organizationId: org.id, path: { in: rutas }, deletedAt: null } })
+      : [];
+    const imagen = rutas.map((r) => medios.find((x) => x.path === r)).filter(Boolean).map((x) => ({ id: x!.id, path: x!.path }));
+    const grupos: string[] = [];
+    for (const red of redes) {
+      const grupo = makeId(10);
+      await this._postsService.createPost(
+        org.id,
+        {
+          date: new Date(Math.max(pieza.fecha.getTime(), Date.now() + 3600000)).toISOString(),
+          type: 'draft',
+          shortLink: false,
+          tags: [],
+          posts: [
+            {
+              integration: red,
+              group: grupo,
+              settings: {
+                __type: red.providerIdentifier,
+                ...(pieza.formato === 'remotion-historia' && REDES_CON_HISTORIA.includes(red.providerIdentifier) ? { post_type: 'story' } : {}),
+              } as any,
+              value: [{ content: pieza.leyenda || pieza.titulo, id: makeId(10), delay: 0, image: imagen } as any],
+            },
+          ],
+        } as any,
+        'WEB' as any,
+        true
+      );
+      grupos.push(grupo);
+    }
+    await this._prisma.cnsPieza.update({
+      where: { id: pieza.id },
+      data: { grupos: JSON.stringify(grupos), redes: JSON.stringify(redes.map((r) => r.id)) },
+    });
+    return redes.length;
   }
 
   /** Vuelve las publicaciones de la pieza a borrador (se cancela la programación). */
