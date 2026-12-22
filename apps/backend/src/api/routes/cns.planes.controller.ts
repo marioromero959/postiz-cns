@@ -186,13 +186,48 @@ export class CnsPlanesController {
           select: { group: true, state: true, publishDate: true },
         })
       : [];
-    return lista.map((p) => {
+    const salida: any[] = [];
+    for (const p of lista) {
       const g = this.gruposDe(p);
-      const suyos = posts.filter((x) => g.includes(x.group));
+      let suyos: { group: string; state: string; publishDate: Date }[] = posts.filter((x) => g.includes(x.group));
+      if (!suyos.length && p.estado !== 'generando') suyos = await this.postsDe(org.id, p);
       const estadoPub = ['PUBLISHED', 'ERROR', 'QUEUE', 'DRAFT'].find((e) => suyos.some((x) => x.state === e)) || null;
       const fechaPub = suyos.find((x) => x.state === estadoPub)?.publishDate || null;
-      return { ...p, publicacion: suyos.length ? { estado: estadoPub, fecha: fechaPub, redes: suyos.length } : null };
-    });
+      salida.push({ ...p, publicacion: suyos.length ? { estado: estadoPub, fecha: fechaPub, redes: suyos.length } : null });
+    }
+    return salida;
+  }
+
+  /** Publicaciones (borrador/programada/publicada) de la pieza. Las piezas viejas guardaron un grupo que Postiz cambió: se buscan por red, fecha y texto y se repara. */
+  private async postsDe(orgId: string, pieza: { id: string; grupos: string; redes?: string | null; fecha: Date; leyenda: string; titulo: string }) {
+    const grupos = this.gruposDe(pieza);
+    let posts = grupos.length
+      ? await this._prisma.post.findMany({ where: { group: { in: grupos }, organizationId: orgId, parentPostId: null, deletedAt: null } })
+      : [];
+    if (!posts.length) {
+      let redes: string[] = [];
+      try {
+        redes = JSON.parse(pieza.redes || '[]');
+      } catch {}
+      if (Array.isArray(redes) && redes.length) {
+        posts = await this._prisma.post.findMany({
+          where: {
+            organizationId: orgId,
+            integrationId: { in: redes.map(String) },
+            parentPostId: null,
+            deletedAt: null,
+            publishDate: pieza.fecha,
+            content: { in: [pieza.leyenda, pieza.titulo].filter(Boolean) },
+          },
+        });
+        if (posts.length) {
+          await this._prisma.cnsPieza
+            .update({ where: { id: pieza.id }, data: { grupos: JSON.stringify([...new Set(posts.map((x) => x.group))]) } })
+            .catch(() => null);
+        }
+      }
+    }
+    return posts;
   }
 
   private gruposDe(p: { grupos: string }): string[] {
@@ -219,12 +254,11 @@ export class CnsPlanesController {
     if (typeof body?.titulo === 'string' && body.titulo.trim()) data.titulo = body.titulo.trim().slice(0, 200);
     if (!Object.keys(data).length) throw new BadRequestException('No hay nada para guardar');
     const actualizada = await this._prisma.cnsPieza.update({ where: { id }, data });
-    const grupos = this.gruposDe(pieza);
-    if (data.leyenda !== undefined && grupos.length) {
-      await this._prisma.post.updateMany({
-        where: { group: { in: grupos }, organizationId: org.id, parentPostId: null, deletedAt: null, state: { in: ['DRAFT', 'QUEUE'] } },
-        data: { content: data.leyenda },
-      });
+    if (data.leyenda !== undefined) {
+      // se buscan con la leyenda anterior (así se reconocen las piezas viejas)
+      const posts = await this.postsDe(org.id, pieza);
+      const ids = posts.filter((x) => x.state === 'DRAFT' || x.state === 'QUEUE').map((x) => x.id);
+      if (ids.length) await this._prisma.post.updateMany({ where: { id: { in: ids } }, data: { content: data.leyenda } });
     }
     return actualizada;
   }
@@ -242,12 +276,14 @@ export class CnsPlanesController {
     const fecha = new Date(body?.fecha || '');
     if (isNaN(fecha.getTime())) throw new BadRequestException('Elegí una fecha y hora');
     if (fecha.getTime() < Date.now() + 2 * 60000) throw new BadRequestException('La fecha tiene que ser futura (al menos en unos minutos)');
-    const grupos = this.gruposDe(pieza);
-    if (!grupos.length) throw new BadRequestException('Esta pieza no tiene redes: conectá las redes del cliente y generá el plan de nuevo');
-    const posts = await this._prisma.post.findMany({
-      where: { group: { in: grupos }, organizationId: org.id, parentPostId: null, deletedAt: null },
-    });
-    if (!posts.length) throw new BadRequestException('Los borradores de esta pieza ya no están en el calendario');
+    const posts = await this.postsDe(org.id, pieza);
+    if (!posts.length) {
+      throw new BadRequestException(
+        this.gruposDe(pieza).length || pieza.redes !== '[]'
+          ? 'No encuentro los borradores de esta pieza en el calendario (¿se borraron?)'
+          : 'Esta pieza no tiene redes: conectá las redes del cliente y generá el plan de nuevo'
+      );
+    }
     let hechos = 0;
     for (const post of posts) {
       if (post.state === 'PUBLISHED') continue;
@@ -269,9 +305,7 @@ export class CnsPlanesController {
   async aBorrador(@GetOrgFromRequest() org: Organization, @Param('id') id: string) {
     const pieza = await this._prisma.cnsPieza.findFirst({ where: { id, orgId: org.id } });
     if (!pieza) throw new NotFoundException();
-    const posts = await this._prisma.post.findMany({
-      where: { group: { in: this.gruposDe(pieza) }, organizationId: org.id, parentPostId: null, deletedAt: null, state: 'QUEUE' },
-    });
+    const posts = (await this.postsDe(org.id, pieza)).filter((x) => x.state === 'QUEUE');
     for (const post of posts) await this._postsService.changePostStatus(org.id, post.id, 'draft');
     return { ok: true, borradores: posts.length };
   }
@@ -281,7 +315,8 @@ export class CnsPlanesController {
   async borrarPieza(@GetOrgFromRequest() org: Organization, @Param('id') id: string) {
     const pieza = await this._prisma.cnsPieza.findFirst({ where: { id, orgId: org.id } });
     if (!pieza) throw new NotFoundException();
-    for (const g of JSON.parse(pieza.grupos || '[]')) {
+    const grupos = new Set<string>([...this.gruposDe(pieza), ...(await this.postsDe(org.id, pieza)).map((x) => x.group)]);
+    for (const g of grupos) {
       await this._postsService.deletePost(org.id, g).catch(() => null);
     }
     await this._prisma.cnsPieza.delete({ where: { id } });
@@ -623,7 +658,9 @@ export class CnsPlanesController {
               },
             ],
           } as any,
-          'WEB' as any
+          'WEB' as any,
+          // sin esto Postiz cambia el grupo y la pieza pierde sus publicaciones
+          true
         );
         grupos.push(grupo);
       }

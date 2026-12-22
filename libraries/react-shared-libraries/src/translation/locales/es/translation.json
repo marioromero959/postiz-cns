@@ -809,5 +809,20 @@
   "ads_no_clients": "Todavía no hay grupos de clientes. Creá un grupo en Canales y asigná canales.",
   "save_client_ads": "Guardar Ads del cliente",
   "client": "Cliente",
-  "select_client": "Selecciona un cliente"
+  "select_client": "Selecciona un cliente",
+  "trial_reel": "Reel de prueba (mostrarlo primero solo a quienes no te siguen)",
+  "instagram_audio_label": "Audio (solo Reels - un solo video)",
+  "instagram_add_audio": "Agregar audio",
+  "instagram_audio_volume": "Volumen del audio",
+  "instagram_video_volume": "Volumen del video original",
+  "instagram_music": "Música",
+  "instagram_original_sound": "Sonido original",
+  "instagram_no_audio_found": "No se encontró audio",
+  "instagram_graduation_strategy": "Estrategia de graduación",
+  "instagram_graduation_manual": "Manual",
+  "instagram_graduation_auto": "Automática (según el rendimiento)",
+  "instagram_post_type_post": "Publicación / Reel",
+  "instagram_post_type_story": "Historia",
+  "stop": "Detener",
+  "play": "Reproducir"
 }
