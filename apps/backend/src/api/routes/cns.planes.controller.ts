@@ -366,6 +366,97 @@ export class CnsPlanesController {
     return redes.length;
   }
 
+  /** Vuelve a dibujar la imagen de una historia o un carrusel con el texto editado (y la cambia también en sus borradores). */
+  @Post('/piezas/:id/regenerar')
+  async regenerar(@GetOrgFromRequest() org: Organization, @Param('id') id: string, @Body() body: { guion?: string }) {
+    const pieza = await this._prisma.cnsPieza.findFirst({ where: { id, orgId: org.id }, include: { customer: true } });
+    if (!pieza) throw new NotFoundException();
+    const esHistoria = pieza.formato === 'remotion-historia';
+    if (!esHistoria && pieza.formato !== 'remotion-carrusel') throw new BadRequestException('Solo las historias y los carruseles se regeneran con el texto');
+    if (!remotionDisponible()) throw new BadRequestException('El generador de imágenes no está disponible');
+    const guion = typeof body?.guion === 'string' ? body.guion.slice(0, 5000) : pieza.guion;
+    const lineas = guion.split('\n').map((l) => l.trim()).filter(Boolean);
+    if (!lineas.length) throw new BadRequestException('Escribí el texto');
+    let datos: any = {};
+    try {
+      datos = JSON.parse(pieza.datos || '{}');
+    } catch {}
+    const marca = await this._prisma.cnsMarca.findUnique({ where: { customerId: pieza.customerId } });
+    const marcaVideo = {
+      colorFondo: marca?.colorFondo,
+      colorTexto: marca?.colorTexto,
+      colorAcento: marca?.colorAcento,
+      logo: urlInternaMedio(marca?.logoPath),
+      fuente: urlInternaMedio(marca?.fuentePath),
+      nombre: pieza.customer.name,
+    };
+    const tieneCierre = !!datos.cierre && lineas.length > 1;
+    const cierre = tieneCierre ? lineas[lineas.length - 1] : datos.cierre || 'Escribinos';
+    const medio = tieneCierre ? lineas.slice(1, -1) : lineas.slice(1);
+    const comunes = { cierre, web: marca?.web || '', acento: marca?.colorAcento, marca: marcaVideo };
+    let imagenes: string[];
+    if (esHistoria) {
+      let foto: string | undefined = datos.fotoFondo;
+      if (!foto) {
+        const ctx = await this.contexto(org, pieza.customerId, []);
+        const n = Number((datos.fotos || [])[0]);
+        const f = ctx.imagenes[n - 1] || ctx.imagenes[0];
+        foto = urlInternaMedio(f?.path);
+      }
+      imagenes = await renderCarrusel({
+        ...comunes,
+        historia: true,
+        titulo: lineas[0],
+        textoHistoria: medio.slice(0, 2).join('\n'),
+        paginas: 'x',
+        fotos: foto ? [foto] : [],
+        tema: 'oscuro',
+      });
+    } else {
+      const paginas = medio.slice(0, 8).map((l) => {
+        const i = l.indexOf(':');
+        return i > 0 ? `${l.slice(0, i).trim()} | ${l.slice(i + 1).trim()}` : `${l} | `;
+      });
+      if (paginas.length < 2) throw new BadRequestException('El carrusel necesita al menos 2 páginas (una por línea, "título: texto")');
+      imagenes = await renderCarrusel({
+        ...comunes,
+        titulo: lineas[0],
+        paginas: paginas.join('\n'),
+        fotos: Array.isArray(datos.fotosFondo) ? datos.fotosFondo : [],
+        tema: 'oscuro',
+      });
+    }
+    const nuevos: { id: string; path: string }[] = [];
+    for (const [n, img] of imagenes.entries()) {
+      const archivo = await this.storage.uploadSimple(img);
+      const g = await this._mediaService.saveFile(org.id, archivo.split('/').pop()!, archivo, `${pieza.titulo} (${esHistoria ? 'historia' : 'carrusel ' + (n + 1)})`.slice(0, 120));
+      await this._mediaService.editMedia(org.id, g.id, { customerId: pieza.customerId });
+      nuevos.push({ id: g.id, path: g.path });
+    }
+    // rutas anteriores, para borrarlas después de cambiar los borradores
+    const anteriores = (() => {
+      const m = datos.medios;
+      return Array.isArray(m) && m.length ? m : pieza.mediaPath ? [pieza.mediaPath] : [];
+    })() as string[];
+    await this._prisma.cnsPieza.update({
+      where: { id },
+      data: {
+        guion,
+        mediaPath: nuevos[0].path,
+        datos: JSON.stringify({ ...datos, ...(esHistoria ? {} : { medios: nuevos.map((m) => m.path) }) }),
+      },
+    });
+    const posts = (await this.postsDe(org.id, pieza)).filter((x) => x.state === 'DRAFT' || x.state === 'QUEUE');
+    if (posts.length) {
+      await this._prisma.post.updateMany({ where: { id: { in: posts.map((x) => x.id) } }, data: { image: JSON.stringify(nuevos) } });
+    }
+    for (const ruta of anteriores) {
+      const viejo = await this._prisma.media.findFirst({ where: { organizationId: org.id, path: ruta, deletedAt: null } });
+      if (viejo) await this._mediaService.deleteMedia(org.id, viejo.id).catch(() => null);
+    }
+    return { ok: true, mediaPath: nuevos[0].path };
+  }
+
   /** Vuelve las publicaciones de la pieza a borrador (se cancela la programación). */
   @Post('/piezas/:id/borrador')
   async aBorrador(@GetOrgFromRequest() org: Organization, @Param('id') id: string) {
@@ -600,6 +691,7 @@ export class CnsPlanesController {
             const n = Math.min(2, ctx.imagenes.length);
             fotosPlan = Array.from({ length: n }, (_, k) => ctx.imagenes[(i * n + k) % ctx.imagenes.length]).filter(Boolean).map((f) => urlInternaMedio(f!.path));
           }
+          let fotosFondo: string[] = [];
           const historiaFotos = formato === 'remotion-historia' && fotosPlan.length > 0;
           if (formato === 'remotion-fotos' && hayStock) {
             // fotos y videos mezclados: si faltan fotos se completan con stock, y se intercalan 2 clips de video
@@ -625,7 +717,7 @@ export class CnsPlanesController {
             }
           }
           if (formato === 'remotion-carrusel') {
-            const fotosFondo = fotosPlan.length ? fotosPlan : hayStock ? (await traerDePixabay('imagen', 3)).map((x) => x.url) : [];
+            fotosFondo = fotosPlan.length ? fotosPlan : hayStock ? (await traerDePixabay('imagen', 3)).map((x) => x.url) : [];
             const imagenes = await renderCarrusel({
               ...comunes,
               titulo: pz.gancho,
@@ -642,7 +734,7 @@ export class CnsPlanesController {
             media = medios[0];
             await this._prisma.cnsPieza.update({
               where: { id: pieza.id },
-              data: { datos: JSON.stringify({ ...pz, medios: medios.map((m) => m.path) }) },
+              data: { datos: JSON.stringify({ ...pz, medios: medios.map((m) => m.path), fotosFondo }) },
             });
           } else if (historiaFotos) {
             // una historia a partir de una imagen sale como imagen 9:16, no como video
@@ -659,6 +751,7 @@ export class CnsPlanesController {
             const g = await this._mediaService.saveFile(org.id, archivo.split('/').pop()!, archivo, `${pz.titulo} (historia)`.slice(0, 120));
             await this._mediaService.editMedia(org.id, g.id, { customerId: cliente.id });
             media = { id: g.id, path: g.path };
+            await this._prisma.cnsPieza.update({ where: { id: pieza.id }, data: { datos: JSON.stringify({ ...pz, fotoFondo: fotosPlan[0] }) } });
           } else {
           const video =
             formato === 'remotion-fotos'

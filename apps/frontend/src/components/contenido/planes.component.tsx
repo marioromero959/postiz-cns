@@ -80,8 +80,8 @@ const VideoGrande: FC<{ src: string }> = ({ src }) => {
     (v?.requestFullscreen || v?.webkitRequestFullscreen)?.call(v);
   };
   return (
-    <div className="flex flex-col gap-[6px] lg:col-span-2 items-center">
-      <video ref={ref} src={src} controls className="w-full max-w-[960px] max-h-[560px] rounded-[8px] bg-black" />
+    <div className="flex flex-col gap-[6px] items-center">
+      <video ref={ref} src={src} controls className="w-full max-h-[620px] rounded-[8px] bg-black" />
       <button type="button" onClick={pantallaCompleta} className="text-[13px] underline opacity-80 hover:opacity-100">
         Ver en pantalla completa
       </button>
@@ -542,6 +542,7 @@ const PiezaDetalle: FC<{ pieza: Pieza; onCambio: () => void }> = ({ pieza: p, on
   const [leyenda, setLeyenda] = useState(p.leyenda || '');
   const [guardando, setGuardando] = useState(false);
   const [programando, setProgramando] = useState(false);
+  const [regenerando, setRegenerando] = useState(false);
   const inicial = () => {
     const f = new Date(p.publicacion?.estado === 'QUEUE' && p.publicacion.fecha ? p.publicacion.fecha : p.fecha);
     if (f.getTime() > Date.now() + 5 * 60000) return aLocal(f);
@@ -587,6 +588,19 @@ const PiezaDetalle: FC<{ pieza: Pieza; onCambio: () => void }> = ({ pieza: p, on
     onCambio();
   };
 
+  const regenerar = async () => {
+    setRegenerando(true);
+    const r = await fetch(`/cns/piezas/${p.id}/regenerar`, { method: 'POST', body: JSON.stringify({ guion }) });
+    setRegenerando(false);
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) {
+      toaster.show(j?.message || 'No se pudo regenerar la imagen', 'warning');
+      return;
+    }
+    toaster.show('Imagen actualizada con el texto nuevo', 'success');
+    onCambio();
+  };
+
   const crearBorradores = async () => {
     setProgramando(true);
     const r = await fetch(`/cns/piezas/${p.id}/redes`, { method: 'POST' });
@@ -623,23 +637,10 @@ const PiezaDetalle: FC<{ pieza: Pieza; onCambio: () => void }> = ({ pieza: p, on
             ? ['Borrador en el calendario (no sale hasta que la programes)', 'text-amber-500']
             : ['Todavía no está en el calendario: se crea al programarla', 'text-amber-500'];
 
+  const puedeRegenerar = p.formato === 'remotion-historia' || p.formato === 'remotion-carrusel';
   return (
-    <div className="flex flex-col gap-[14px]">
-      <div className="flex flex-col gap-[4px]">
-        <div className="flex items-center justify-between gap-[10px]">
-          <span className="text-[12px] font-[700] opacity-70">{ETIQUETA_GUION[p.formato] || 'TEXTO DEL VIDEO'}</span>
-          <button type="button" className={boton} onClick={() => copiar(guion, 'Guion')}>
-            Copiar guion
-          </button>
-        </div>
-        <textarea
-          className={`${campo} text-[14px] leading-[1.5] resize-y`}
-          value={guion}
-          rows={Math.min(28, Math.max(8, guion.split('\n').length + 2))}
-          onChange={(e) => setGuion(e.target.value)}
-        />
-      </div>
-
+    <div className="grid grid-cols-1 lg:grid-cols-[minmax(300px,440px)_minmax(0,1fr)] gap-x-[28px] gap-y-[14px] items-start">
+      <div className="flex flex-col gap-[10px] lg:sticky lg:top-0 min-w-0">
       {p.formato === 'remotion-carrusel' ? (
         <div className="flex flex-col gap-[6px]">
           <span className="text-[12px] font-[700] opacity-70">CARRUSEL ({paginasCarrusel(p).length} páginas)</span>
@@ -664,6 +665,31 @@ const PiezaDetalle: FC<{ pieza: Pieza; onCambio: () => void }> = ({ pieza: p, on
         ))
       )}
 
+      </div>
+      <div className="flex flex-col gap-[14px] min-w-0">
+      <div className="flex flex-col gap-[4px]">
+        <div className="flex items-center justify-between gap-[10px]">
+          <span className="text-[12px] font-[700] opacity-70">{ETIQUETA_GUION[p.formato] || 'TEXTO DEL VIDEO'}</span>
+          <button type="button" className={boton} onClick={() => copiar(guion, 'Guion')}>
+            Copiar guion
+          </button>
+        </div>
+        <textarea
+          className={`${campo} text-[14px] leading-[1.5] resize-y`}
+          value={guion}
+          rows={Math.min(18, Math.max(5, guion.split('\n').length + 2))}
+          onChange={(e) => setGuion(e.target.value)}
+        />
+      </div>
+
+      {puedeRegenerar && (
+        <div className="flex items-center gap-[10px] flex-wrap">
+          <button type="button" className={botonPrincipal} onClick={regenerar} disabled={regenerando || !guion.trim()}>
+            {regenerando ? 'Generando la imagen...' : 'Regenerar imagen con este texto'}
+          </button>
+          <span className="text-[12px] opacity-70">Cambia el texto de la imagen y la actualiza también en sus borradores.</span>
+        </div>
+      )}
       <div className="flex flex-col gap-[4px]">
         <div className="flex items-center justify-between gap-[10px]">
           <span className="text-[12px] font-[700] opacity-70">LEYENDA (el texto que se publica con la pieza)</span>
@@ -737,6 +763,7 @@ const PiezaDetalle: FC<{ pieza: Pieza; onCambio: () => void }> = ({ pieza: p, on
             Se publica en las redes que el cliente tiene conectadas ahora (esta pieza se generó antes de conectarlas).
           </span>
         )}
+      </div>
       </div>
     </div>
   );
@@ -880,7 +907,7 @@ export const ListaPiezas: FC<{ soloGrabar?: boolean; version: number }> = ({ sol
 
       {seleccionada && vista === 'tarjetas' && !soloGrabar && (
         <div className="fixed inset-0 z-[500] bg-black/60 flex items-start justify-center p-[12px] md:p-[32px] overflow-y-auto" onClick={() => setAbierta(null)}>
-          <div className="w-full max-w-[1100px] rounded-[14px] bg-newBgColorInner border border-newTableBorder p-[18px] md:p-[24px] flex flex-col gap-[14px]" onClick={alto}>
+          <div className="w-full max-w-[1280px] rounded-[14px] bg-newBgColorInner border border-newTableBorder p-[18px] md:p-[24px] flex flex-col gap-[14px]" onClick={alto}>
             <div className="flex items-start justify-between gap-[10px]">
               <div className="flex flex-col min-w-0">
                 <span className="text-[18px] font-[700]">{seleccionada.titulo}</span>

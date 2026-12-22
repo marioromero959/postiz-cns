@@ -344,6 +344,19 @@ const servidor = http.createServer(async (req, res) => {
           .filter((f) => /^https?:[/][/]/.test(f.url) && f.url.length < 600)
           .slice(0, 8);
       }
+      // la tipografía de la marca se baja acá y se pasa incrustada: el navegador del render no puede cargarla de otro origen (CORS)
+      try {
+        const m = inputProps.marca;
+        if (m && /^https?:[/][/]/.test(m.fuente || '')) {
+          const r = await fetch(m.fuente, { signal: AbortSignal.timeout(20000) });
+          const buf = Buffer.from(await r.arrayBuffer());
+          if (r.ok && buf.length > 1000 && buf.length < 3000000) m.fuente = 'data:font/ttf;base64,' + buf.toString('base64');
+          else m.fuente = undefined;
+        }
+      } catch (e) {
+        console.log('[render] no se pudo bajar la tipografía de la marca: ' + e.message);
+        if (inputProps.marca) inputProps.marca.fuente = undefined;
+      }
       if (cola.length >= 10) return json(res, 429, { error: 'Hay muchos videos en cola, probá en unos minutos' });
       const id = randomUUID();
       trabajos.set(id, { estado: 'en_cola', progreso: 0, creado: Date.now() });

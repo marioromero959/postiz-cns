@@ -360,7 +360,7 @@ export const limpiarEdicion = (x: any): EdicionProps => {
           colorTexto: color(x.marca.colorTexto) || undefined,
           colorAcento: color(x.marca.colorAcento) || undefined,
           logo: txt(x.marca.logo, 600) || undefined,
-          fuente: txt(x.marca.fuente, 600) || undefined,
+          fuente: txt(x.marca.fuente, 3000000) || undefined,
           nombre: txt(x.marca.nombre, 80) || undefined,
         }
       : undefined,

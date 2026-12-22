@@ -51,7 +51,7 @@ export type Marca = {
  * si no, las de CNS.
  */
 export const Fuentes: React.FC<{ marca?: Marca }> = ({ marca }) => {
-  const url = marca?.fuente && /^https?:\/\//.test(marca.fuente) ? marca.fuente : null;
+  const url = marca?.fuente && /^(https?:\/\/|data:font\/)/.test(marca.fuente) ? marca.fuente : null;
   const [espera] = useState(() => (url ? delayRender('tipografía de la marca') : null));
   useEffect(() => {
     if (!url || espera === null) return;
