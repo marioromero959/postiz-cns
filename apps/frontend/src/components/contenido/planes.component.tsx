@@ -3,6 +3,7 @@
 // CNS: generar planes de contenido por cliente, ver las piezas y subir el video de las que hay que grabar.
 import React, { FC, useEffect, useMemo, useRef, useState } from 'react';
 import useSWR from 'swr';
+import { EditorCapas } from '@gitroom/frontend/components/contenido/editor.capas';
 import { useFetch } from '@gitroom/helpers/utils/custom.fetch';
 import { useToaster } from '@gitroom/react/toaster/toaster';
 import { deleteDialog } from '@gitroom/react/helpers/delete.dialog';
@@ -543,6 +544,7 @@ const PiezaDetalle: FC<{ pieza: Pieza; onCambio: () => void }> = ({ pieza: p, on
   const [guardando, setGuardando] = useState(false);
   const [programando, setProgramando] = useState(false);
   const [regenerando, setRegenerando] = useState(false);
+  const [editando, setEditando] = useState(false);
   const inicial = () => {
     const f = new Date(p.publicacion?.estado === 'QUEUE' && p.publicacion.fecha ? p.publicacion.fecha : p.fecha);
     if (f.getTime() > Date.now() + 5 * 60000) return aLocal(f);
@@ -637,9 +639,11 @@ const PiezaDetalle: FC<{ pieza: Pieza; onCambio: () => void }> = ({ pieza: p, on
             ? ['Borrador en el calendario (no sale hasta que la programes)', 'text-amber-500']
             : ['Todavía no está en el calendario: se crea al programarla', 'text-amber-500'];
 
+  const editor = editando ? <EditorCapas pieza={p} onCerrar={() => setEditando(false)} onGuardado={onCambio} /> : null;
   const puedeRegenerar = p.formato === 'remotion-historia' || p.formato === 'remotion-carrusel';
   return (
     <div className="grid grid-cols-1 lg:grid-cols-[minmax(300px,440px)_minmax(0,1fr)] gap-x-[28px] gap-y-[14px] items-start">
+      {editor}
       <div className="flex flex-col gap-[10px] lg:sticky lg:top-0 min-w-0">
       {p.formato === 'remotion-carrusel' ? (
         <div className="flex flex-col gap-[6px]">
@@ -686,6 +690,9 @@ const PiezaDetalle: FC<{ pieza: Pieza; onCambio: () => void }> = ({ pieza: p, on
         <div className="flex items-center gap-[10px] flex-wrap">
           <button type="button" className={botonPrincipal} onClick={regenerar} disabled={regenerando || !guion.trim()}>
             {regenerando ? 'Generando la imagen...' : 'Regenerar imagen con este texto'}
+          </button>
+          <button type="button" className={boton} onClick={() => setEditando(true)}>
+            Editar por capas
           </button>
           <span className="text-[12px] opacity-70">Cambia el texto de la imagen y la actualiza también en sus borradores.</span>
         </div>

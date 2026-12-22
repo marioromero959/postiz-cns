@@ -457,6 +457,51 @@ export class CnsPlanesController {
     return { ok: true, mediaPath: nuevos[0].path };
   }
 
+  /** Guarda las imágenes que armó el editor por capas: reemplazan a las de la pieza y a las de sus borradores. */
+  @Post('/piezas/:id/imagenes')
+  async guardarImagenes(
+    @GetOrgFromRequest() org: Organization,
+    @Param('id') id: string,
+    @Body() body: { medios?: { id: string }[]; capas?: any }
+  ) {
+    const pieza = await this._prisma.cnsPieza.findFirst({ where: { id, orgId: org.id } });
+    if (!pieza) throw new NotFoundException();
+    const ids = (Array.isArray(body?.medios) ? body.medios : []).map((m) => String(m?.id)).filter(Boolean).slice(0, 12);
+    if (!ids.length) throw new BadRequestException('No hay imágenes para guardar');
+    const encontrados = await this._prisma.media.findMany({ where: { id: { in: ids }, organizationId: org.id, deletedAt: null } });
+    const nuevos = ids.map((i) => encontrados.find((m) => m.id === i)).filter(Boolean).map((m) => ({ id: m!.id, path: m!.path }));
+    if (nuevos.length !== ids.length) throw new BadRequestException('Alguna imagen no se subió bien, probá de nuevo');
+    let datos: any = {};
+    try {
+      datos = JSON.parse(pieza.datos || '{}');
+    } catch {}
+    const anteriores = (Array.isArray(datos.medios) && datos.medios.length ? datos.medios : pieza.mediaPath ? [pieza.mediaPath] : []) as string[];
+    const capasTxt = body?.capas ? JSON.stringify(body.capas) : '';
+    if (capasTxt.length > 400000) throw new BadRequestException('El diseño es demasiado grande');
+    await this._prisma.cnsPieza.update({
+      where: { id },
+      data: {
+        mediaPath: nuevos[0].path,
+        estado: 'lista',
+        datos: JSON.stringify({
+          ...datos,
+          ...(pieza.formato === 'remotion-carrusel' ? { medios: nuevos.map((m) => m.path) } : {}),
+          ...(body?.capas ? { capas: body.capas } : {}),
+        }),
+      },
+    });
+    const posts = (await this.postsDe(org.id, pieza)).filter((x) => x.state === 'DRAFT' || x.state === 'QUEUE');
+    if (posts.length) {
+      await this._prisma.post.updateMany({ where: { id: { in: posts.map((x) => x.id) } }, data: { image: JSON.stringify(nuevos) } });
+    }
+    for (const ruta of anteriores) {
+      if (nuevos.some((n) => n.path === ruta)) continue;
+      const viejo = await this._prisma.media.findFirst({ where: { organizationId: org.id, path: ruta, deletedAt: null } });
+      if (viejo) await this._mediaService.deleteMedia(org.id, viejo.id).catch(() => null);
+    }
+    return { ok: true, mediaPath: nuevos[0].path };
+  }
+
   /** Vuelve las publicaciones de la pieza a borrador (se cancela la programación). */
   @Post('/piezas/:id/borrador')
   async aBorrador(@GetOrgFromRequest() org: Organization, @Param('id') id: string) {
