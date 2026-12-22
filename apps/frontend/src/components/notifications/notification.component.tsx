@@ -18,20 +18,20 @@ function replaceLinks(text: string) {
 }
 export // CNS: las notificaciones se guardan en inglés; se muestran en español
 const TRADUCCIONES: [RegExp, (...m: string[]) => string][] = [
-  [/^We couldn't post to (\S+) for (.+?) because you need to reconnect it\..*$/s, (_, a, b) => `No pudimos publicar en ${a} para ${b} porque hay que reconectar el canal. Volvé a conectarlo e intentá de nuevo.`],
-  [/^We couldn't post to (\S+) for (.+?) because it's disabled\..*$/s, (_, a, b) => `No pudimos publicar en ${a} para ${b} porque el canal está deshabilitado. Habilitalo e intentá de nuevo.`],
-  [/^Your post was sent to (.+?), but we couldn't confirm it was published\. Please check your (.+?) account before posting again to avoid duplicates\.$/s, (_, a, b) => `Tu publicación se envió a ${a}, pero no pudimos confirmar que se publicó. Revisá la cuenta ${b} antes de volver a publicar, para no duplicarla.`],
-  [/^Your post has been published on (\S+) at (.+)$/s, (_, a, b) => `Tu publicación ya salió en ${a}: ${b}`],
-  [/^Your post has been published on (.+)$/s, (_, a) => `Tu publicación ya salió en ${a}`],
-  [/^An error occurred while posting(?: comments)? on (\S+?)(?:: (.+))?$/s, (_, a, b) => `Hubo un error al publicar en ${a}${b ? `: ${b}` : ''}`],
-  [/^Error posting(?: comments)? on (\S+) for (.+)$/s, (_, a, b) => `Error al publicar en ${a} para ${b}`],
-  [/^Could not refresh your (\S+) channel (.*?)\. Please go back to the system and connect it again (.*)$/s, (_, a, b, c) => `No pudimos actualizar tu canal de ${a} (${b}). Volvé al sistema y conectalo de nuevo: ${c}`],
-  [/^Could not refresh your (\S+) channel (.*)$/s, (_, a, b) => `No pudimos actualizar tu canal de ${a}: ${b}`],
-  [/^We couldn't post to (\S+) for (.+)$/s, (_, a, b) => `No pudimos publicar en ${a} para ${b}`],
-  [/^We couldn't confirm your post on (.+)$/s, (_, a) => `No pudimos confirmar tu publicación en ${a}`],
+  [/^We couldn't post to (\S+) for (.+?) because you need to reconnect it\..*$/, (_, a, b) => `No pudimos publicar en ${a} para ${b} porque hay que reconectar el canal. Volvé a conectarlo e intentá de nuevo.`],
+  [/^We couldn't post to (\S+) for (.+?) because it's disabled\..*$/, (_, a, b) => `No pudimos publicar en ${a} para ${b} porque el canal está deshabilitado. Habilitalo e intentá de nuevo.`],
+  [/^Your post was sent to (.+?), but we couldn't confirm it was published\. Please check your (.+?) account before posting again to avoid duplicates\.$/, (_, a, b) => `Tu publicación se envió a ${a}, pero no pudimos confirmar que se publicó. Revisá la cuenta ${b} antes de volver a publicar, para no duplicarla.`],
+  [/^Your post has been published on (\S+) at (.+)$/, (_, a, b) => `Tu publicación ya salió en ${a}: ${b}`],
+  [/^Your post has been published on (.+)$/, (_, a) => `Tu publicación ya salió en ${a}`],
+  [/^An error occurred while posting(?: comments)? on (\S+?)(?:: (.+))?$/, (_, a, b) => `Hubo un error al publicar en ${a}${b ? `: ${b}` : ''}`],
+  [/^Error posting(?: comments)? on (\S+) for (.+)$/, (_, a, b) => `Error al publicar en ${a} para ${b}`],
+  [/^Could not refresh your (\S+) channel (.*?)\. Please go back to the system and connect it again (.*)$/, (_, a, b, c) => `No pudimos actualizar tu canal de ${a} (${b}). Volvé al sistema y conectalo de nuevo: ${c}`],
+  [/^Could not refresh your (\S+) channel (.*)$/, (_, a, b) => `No pudimos actualizar tu canal de ${a}: ${b}`],
+  [/^We couldn't post to (\S+) for (.+)$/, (_, a, b) => `No pudimos publicar en ${a} para ${b}`],
+  [/^We couldn't confirm your post on (.+)$/, (_, a) => `No pudimos confirmar tu publicación en ${a}`],
 ];
 const traducirNotificacion = (texto: string) => {
-  const limpio = String(texto || '').trim();
+  const limpio = String(texto || '').replace(/\s+/g, ' ').trim();
   for (const [re, f] of TRADUCCIONES) {
     const m = re.exec(limpio);
     if (m) return f(...(m as unknown as string[]));
