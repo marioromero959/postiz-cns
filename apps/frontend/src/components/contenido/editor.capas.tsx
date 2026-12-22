@@ -187,6 +187,105 @@ const apilar = (items: Capa[], base: number, hueco: number[], finY: number) => {
   return items;
 };
 
+
+// ── plantillas de historia (1080×1920) ───────────────────────────────────────
+export const ESTILOS_HISTORIA: [string, string][] = [
+  ['clasica', 'Clásica'],
+  ['centrada', 'Centrada'],
+  ['tarjeta', 'Tarjeta'],
+  ['banda', 'Banda de color'],
+  ['minimal', 'Minimal'],
+  ['cartel', 'Cartel'],
+];
+interface DatosHistoria {
+  titulo: string;
+  lineas: string[];
+  cierre: string;
+  nombre: string;
+  acento: string;
+  fondo: string;
+  texto: string;
+  foto?: string;
+  logo?: string;
+}
+const plantillaHistoria = (estilo: string, d: DatosHistoria): Pagina => {
+  const capas: Capa[] = [];
+  const T = (parcial: Partial<Capa>): Capa => ({ id: uid(), tipo: 'texto', nombre: 'Texto', x: 80, y: 0, w: 920, h: 0, visible: true, tam: 54, peso: 600, color: '#ffffff', ...parcial });
+  const fotoCapas = (brillo: number, y = 0, alto = 1920) => {
+    if (!d.foto) return;
+    capas.push({ id: uid(), tipo: 'imagen', nombre: 'Fondo (desenfocado)', x: -120, y: y - 200, w: 1320, h: alto + 400, visible: true, bloqueada: true, src: d.foto, ajuste: 'cover', desenfoque: 40, brillo: 0.55 });
+    capas.push({ id: uid(), tipo: 'imagen', nombre: 'Foto', x: 0, y, w: 1080, h: alto, visible: true, bloqueada: true, src: d.foto, ajuste: 'contain', brillo });
+  };
+  const barra = (): Capa => ({ id: uid(), tipo: 'forma', nombre: 'Barra', x: 80, y: 0, w: 190, h: 14, visible: true, relleno: d.acento, radio: 8 });
+  const marcaTxt = (parcial: Partial<Capa> = {}) => (d.nombre ? [T({ nombre: 'Marca', texto: d.nombre, y: 210, tam: 32, peso: 800, color: d.acento, espaciado: 4, ...parcial })] : []);
+  const lineasTxt = (parcial: Partial<Capa> = {}) => d.lineas.map((l, i) => T({ nombre: `Línea ${i + 1}`, texto: l, ...parcial }));
+  const boton = (parcial: Partial<Capa> = {}) => (d.cierre ? [T({ nombre: 'Botón', texto: d.cierre, tam: 42, peso: 800, fondo: d.acento, radio: 100, ...parcial })] : []);
+  const centrarCaja = (c: Capa) => {
+    const b = caja(medidor(), c);
+    c.x = Math.round((1080 - b.w) / 2);
+    return c;
+  };
+  let fondo = d.fondo;
+
+  if (estilo === 'clasica') {
+    fotoCapas(1);
+    capas.push({ id: uid(), tipo: 'degradado', nombre: 'Sombra', x: 0, y: 0, w: 1080, h: 1920, visible: true, bloqueada: true, desde: 'rgba(8,12,24,.45)', hasta: 'rgba(8,12,24,.92)' });
+    capas.push(...marcaTxt());
+    const pila = [T({ nombre: 'Título', texto: d.titulo, tam: 130, peso: 800, interlineado: 0.98, sombra: true }), barra(), ...lineasTxt({ sombra: true }), ...boton()];
+    apilar(pila, 0, [30, 30, ...d.lineas.map(() => 14), 0], 1590);
+    capas.push(...pila);
+  } else if (estilo === 'centrada') {
+    fotoCapas(1);
+    capas.push({ id: uid(), tipo: 'forma', nombre: 'Velo', x: 0, y: 0, w: 1080, h: 1920, visible: true, bloqueada: true, relleno: 'rgba(8,12,24,.55)' });
+    capas.push(...marcaTxt({ alinear: 'center', y: 160 }));
+    const pila = [
+      T({ nombre: 'Título', texto: d.titulo, tam: 150, peso: 800, interlineado: 0.98, alinear: 'center', sombra: true }),
+      ...lineasTxt({ alinear: 'center', sombra: true }),
+      ...boton().map(centrarCaja),
+    ];
+    apilar(pila, 0, [36, ...d.lineas.map(() => 14), 0], 1130);
+    capas.push(...pila);
+    const cta = pila.find((c) => c.nombre === 'Botón');
+    if (cta) centrarCaja(cta);
+  } else if (estilo === 'tarjeta') {
+    fotoCapas(1, 0, 1400);
+    capas.push({ id: uid(), tipo: 'forma', nombre: 'Tarjeta', x: 60, y: 1050, w: 960, h: 700, visible: true, relleno: '#ffffff', radio: 48 });
+    const pila = [
+      T({ nombre: 'Título', texto: d.titulo, x: 110, w: 860, tam: 100, peso: 800, color: '#111827', interlineado: 1 }),
+      ...lineasTxt({ x: 110, w: 860, tam: 46, color: '#374151' }),
+      ...boton({ x: 110, w: 860 }),
+    ];
+    apilar(pila, 0, [26, ...d.lineas.map(() => 10), 0], 1700);
+    capas.push(...pila);
+    capas.push(...marcaTxt({ y: 140 }));
+  } else if (estilo === 'banda') {
+    fondo = d.fondo;
+    fotoCapas(1, 0, 1100);
+    capas.push({ id: uid(), tipo: 'forma', nombre: 'Banda', x: 0, y: 1020, w: 1080, h: 900, visible: true, relleno: d.acento });
+    const pila = [T({ nombre: 'Título', texto: d.titulo, tam: 120, peso: 800, color: '#ffffff', interlineado: 1 }), ...lineasTxt({ tam: 48 }), ...boton({ fondo: '#ffffff', color: d.acento })];
+    apilar(pila, 0, [26, ...d.lineas.map(() => 10), 0], 1790);
+    capas.push(...pila);
+    capas.push(...marcaTxt({ y: 130 }));
+  } else if (estilo === 'minimal') {
+    fondo = d.fondo;
+    capas.push(...marcaTxt({ y: 160, color: d.acento }));
+    const pila = [barra(), T({ nombre: 'Título', texto: d.titulo, tam: 160, peso: 800, color: d.texto === '#ffffff' && /^#f/i.test(d.fondo) ? '#111827' : d.texto, interlineado: 0.98 }), ...lineasTxt({ tam: 54, color: '#9ca3af' }), ...boton()];
+    apilar(pila, 0, [50, 40, ...d.lineas.map(() => 14), 0], 1500);
+    capas.push(...pila);
+  } else {
+    // cartel: la foto con un título enorme arriba y el botón abajo
+    fotoCapas(0.85);
+    capas.push({ id: uid(), tipo: 'degradado', nombre: 'Sombra', x: 0, y: 0, w: 1080, h: 1920, visible: true, bloqueada: true, desde: 'rgba(8,12,24,.8)', hasta: 'rgba(8,12,24,.6)' });
+    capas.push(T({ nombre: 'Título', texto: d.titulo, y: 220, tam: 190, peso: 800, interlineado: 0.92, mayus: true, color: '#ffffff', sombra: true }));
+    const abajo = [...lineasTxt({ tam: 52, sombra: true }), ...boton()];
+    apilar(abajo, 0, [...d.lineas.map(() => 14), 0], 1700);
+    capas.push(...abajo);
+    capas.push(...marcaTxt({ y: 120 }));
+  }
+  if (d.logo) capas.push({ id: uid(), tipo: 'imagen', nombre: 'Logo', x: 80, y: 80, w: 150, h: 150, visible: false, src: d.logo, ajuste: 'contain' });
+  return { ancho: 1080, alto: 1920, fondo, capas };
+};
+
 const construirInicial = (pieza: any, marca: Marca | undefined, datos: any): Pagina[] => {
   const acento = marca?.colorAcento && HEX.test(marca.colorAcento) ? marca.colorAcento : '#0E82EC';
   const nombre = (marca?.nombre || '').toUpperCase();
@@ -196,24 +295,21 @@ const construirInicial = (pieza: any, marca: Marca | undefined, datos: any): Pag
   const medio = tieneCierre ? lineas.slice(1, -1) : lineas.slice(1);
   const t = (partial: Partial<Capa>): Capa => ({ id: uid(), tipo: 'texto', nombre: 'Texto', x: 80, y: 0, w: 920, h: 0, visible: true, tam: 54, peso: 600, color: '#ffffff', ...partial });
 
+  const foto = publica(datos?.fotoFondo);
   if (pieza.formato === 'remotion-historia') {
-    const foto = publica(datos?.fotoFondo);
-    const capas: Capa[] = [];
-    if (foto) {
-      capas.push({ id: uid(), tipo: 'imagen', nombre: 'Fondo (desenfocado)', x: -120, y: -200, w: 1320, h: 2320, visible: true, bloqueada: true, src: foto, ajuste: 'cover', desenfoque: 40, brillo: 0.55 });
-      capas.push({ id: uid(), tipo: 'imagen', nombre: 'Foto', x: 0, y: 0, w: 1080, h: 1920, visible: true, bloqueada: true, src: foto, ajuste: 'contain' });
-    }
-    capas.push({ id: uid(), tipo: 'degradado', nombre: 'Sombra', x: 0, y: 0, w: 1080, h: 1920, visible: true, bloqueada: true, desde: 'rgba(8,12,24,.45)', hasta: 'rgba(8,12,24,.92)' });
-    if (nombre) capas.push(t({ nombre: 'Marca', texto: nombre, y: 210, tam: 32, peso: 800, color: acento, espaciado: 4 }));
-    const titulo = t({ nombre: 'Título', texto: lineas[0] || '', tam: 130, peso: 800, interlineado: 0.98, sombra: true });
-    const barra: Capa = { id: uid(), tipo: 'forma', nombre: 'Barra', x: 80, y: 0, w: 190, h: 14, visible: true, relleno: acento, radio: 8 };
-    const textos = medio.slice(0, 2).map((l: string, i: number) => t({ nombre: `Línea ${i + 1}`, texto: l, sombra: true }));
-    const boton = cierre ? t({ nombre: 'Botón', texto: cierre, tam: 42, peso: 800, fondo: acento, radio: 100, w: 920 }) : null;
-    const pila = [titulo, barra, ...textos, ...(boton ? [boton] : [])];
-    apilar(pila, 0, [30, 30, ...textos.map(() => 14), 24].slice(0, pila.length), 1590);
-    capas.push(...pila);
-    if (marca?.logoPath) capas.push({ id: uid(), tipo: 'imagen', nombre: 'Logo', x: 80, y: 80, w: 150, h: 150, visible: false, src: publica(marca.logoPath), ajuste: 'contain' });
-    return [{ ancho: 1080, alto: 1920, fondo: '#0b1020', capas }];
+    return [
+      plantillaHistoria('clasica', {
+        titulo: lineas[0] || '',
+        lineas: medio.slice(0, 2),
+        cierre,
+        nombre,
+        acento,
+        fondo: marca?.colorFondo && HEX.test(marca.colorFondo) ? marca.colorFondo : '#0b1020',
+        texto: '#ffffff',
+        foto,
+        logo: marca?.logoPath ? publica(marca.logoPath) : '',
+      }),
+    ];
   }
 
   // carrusel: portada, una página por idea y cierre
@@ -265,10 +361,10 @@ const foto0 = (fotos: string[], i: number) => (fotos.length ? fotos[i % fotos.le
 
 // ── editor ──────────────────────────────────────────────────────────────────
 const boton =
-  'h-[32px] px-[10px] rounded-[8px] text-[12px] flex items-center justify-center gap-[6px] border border-newTableBorder hover:border-[#0E82EC] hover:text-[#0E82EC] transition-colors disabled:opacity-50';
+  'h-[38px] px-[14px] rounded-[8px] text-[14px] flex items-center justify-center gap-[6px] border border-newTableBorder hover:border-[#0E82EC] hover:text-[#0E82EC] transition-colors disabled:opacity-50';
 const botonP =
   'h-[36px] px-[16px] rounded-[8px] text-[13px] font-[600] text-white bg-[#0E82EC] hover:bg-[#0A67BD] flex items-center justify-center gap-[8px] transition-colors disabled:opacity-60';
-const campo = 'w-full bg-newBgColorInner border border-newTableBorder rounded-[8px] text-newTextColor px-[10px] py-[7px] outline-none focus:border-[#0E82EC] text-[13px]';
+const campo = 'w-full bg-newBgColorInner border border-newTableBorder rounded-[8px] text-newTextColor px-[12px] py-[9px] outline-none focus:border-[#0E82EC] text-[15px]';
 
 export const EditorCapas: FC<{
   pieza: { id: string; customerId: string; titulo: string; formato: string; guion: string; datos?: string | null };
@@ -298,6 +394,46 @@ export const EditorCapas: FC<{
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const imgs = useRef<Map<string, HTMLImageElement>>(new Map());
   const arrastre = useRef<null | { modo: 'mover' | 'tam'; sx: number; sy: number; c: Capa }>(null);
+  const paginasRef = useRef<Pagina[] | null>(null);
+  const pasado = useRef<Pagina[][]>([]);
+  const futuro = useRef<Pagina[][]>([]);
+  const ultimaClave = useRef<{ k: string; t: number }>({ k: '', t: 0 });
+  const [, repintar] = useState(0);
+  paginasRef.current = paginas;
+  const guardarHistoria = (clave?: string) => {
+    const ahora = Date.now();
+    // los cambios seguidos del mismo campo (escribir, deslizar) cuentan como uno solo
+    if (clave && ultimaClave.current.k === clave && ahora - ultimaClave.current.t < 900) {
+      ultimaClave.current.t = ahora;
+      return;
+    }
+    ultimaClave.current = { k: clave || '', t: ahora };
+    if (paginasRef.current) pasado.current = [...pasado.current.slice(-60), paginasRef.current];
+    futuro.current = [];
+    repintar((n) => n + 1);
+  };
+  const mutar = (fn: (ps: Pagina[]) => Pagina[], clave?: string) => {
+    const ps = paginasRef.current;
+    if (!ps) return;
+    guardarHistoria(clave);
+    setPaginas(fn(ps));
+  };
+  const deshacer = () => {
+    const a = pasado.current.pop();
+    if (!a || !paginasRef.current) return;
+    futuro.current.push(paginasRef.current);
+    ultimaClave.current = { k: '', t: 0 };
+    setPaginas(a);
+    repintar((n) => n + 1);
+  };
+  const rehacer = () => {
+    const a = futuro.current.pop();
+    if (!a || !paginasRef.current) return;
+    pasado.current.push(paginasRef.current);
+    ultimaClave.current = { k: '', t: 0 };
+    setPaginas(a);
+    repintar((n) => n + 1);
+  };
   const areaTexto = useRef<HTMLTextAreaElement>(null);
 
   // tipografía de la marca (mismo origen que Postiz: sin problemas de CORS)
@@ -361,8 +497,11 @@ export const EditorCapas: FC<{
   }, [paginas, pag, sel, version, fuenteLista]);
 
   const cambiarCapa = (id: string, parcial: Partial<Capa>) =>
+    mutar((ps) => ps.map((p, i) => (i !== pag ? p : { ...p, capas: p.capas.map((c) => (c.id === id ? { ...c, ...parcial } : c)) })), `${id}:${Object.keys(parcial).join(',')}`);
+  // durante un arrastre se mueve sin llenar el historial (se guardó una vez al empezar)
+  const moverSinHistoria = (id: string, parcial: Partial<Capa>) =>
     setPaginas((ps) => ps && ps.map((p, i) => (i !== pag ? p : { ...p, capas: p.capas.map((c) => (c.id === id ? { ...c, ...parcial } : c)) })));
-  const cambiarPagina = (parcial: Partial<Pagina>) => setPaginas((ps) => ps && ps.map((p, i) => (i === pag ? { ...p, ...parcial } : p)));
+  const cambiarPagina = (parcial: Partial<Pagina>) => mutar((ps) => ps.map((p, i) => (i === pag ? { ...p, ...parcial } : p)), 'pagina');
 
   const punto = (e: React.PointerEvent) => {
     const r = canvasRef.current!.getBoundingClientRect();
@@ -376,6 +515,7 @@ export const EditorCapas: FC<{
     if (capaSel && capaSel.visible) {
       const b = caja(ctx, capaSel);
       if (p.x >= b.x + b.w - 40 && p.x <= b.x + b.w + 22 && p.y >= b.y + b.h - 40 && p.y <= b.y + b.h + 22) {
+        guardarHistoria();
         arrastre.current = { modo: 'tam', sx: p.x, sy: p.y, c: { ...capaSel } };
         (e.target as Element).setPointerCapture(e.pointerId);
         return;
@@ -387,6 +527,7 @@ export const EditorCapas: FC<{
       const b = caja(ctx, c);
       if (p.x >= b.x && p.x <= b.x + b.w && p.y >= b.y && p.y <= b.y + b.h) {
         setSel(c.id);
+        guardarHistoria();
         arrastre.current = { modo: 'mover', sx: p.x, sy: p.y, c: { ...c } };
         (e.target as Element).setPointerCapture(e.pointerId);
         return;
@@ -400,11 +541,11 @@ export const EditorCapas: FC<{
     const p = punto(e);
     const dx = p.x - a.sx;
     const dy = p.y - a.sy;
-    if (a.modo === 'mover') cambiarCapa(a.c.id, { x: Math.round(a.c.x + dx), y: Math.round(a.c.y + dy) });
+    if (a.modo === 'mover') moverSinHistoria(a.c.id, { x: Math.round(a.c.x + dx), y: Math.round(a.c.y + dy) });
     else if (a.c.tipo === 'texto') {
       const w = Math.max(80, a.c.w + dx);
-      cambiarCapa(a.c.id, { w: Math.round(w), tam: Math.max(12, Math.round((a.c.tam || 48) * (w / a.c.w))) });
-    } else cambiarCapa(a.c.id, { w: Math.max(30, Math.round(a.c.w + dx)), h: Math.max(30, Math.round(a.c.h + dy)) });
+      moverSinHistoria(a.c.id, { w: Math.round(w), tam: Math.max(12, Math.round((a.c.tam || 48) * (w / a.c.w))) });
+    } else moverSinHistoria(a.c.id, { w: Math.max(30, Math.round(a.c.w + dx)), h: Math.max(30, Math.round(a.c.h + dy)) });
   };
   const alSoltar = () => {
     arrastre.current = null;
@@ -416,33 +557,60 @@ export const EditorCapas: FC<{
       const el = e.target as HTMLElement;
       if (/INPUT|TEXTAREA|SELECT/.test(el?.tagName || '')) return;
       if ((e.key === 'Delete' || e.key === 'Backspace') && sel) borrarCapa(sel);
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
+        e.preventDefault();
+        if (e.shiftKey) rehacer();
+        else deshacer();
+      }
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'y') {
+        e.preventDefault();
+        rehacer();
+      }
     };
     window.addEventListener('keydown', f);
     return () => window.removeEventListener('keydown', f);
   });
 
   const borrarCapa = (id: string) => {
-    setPaginas((ps) => ps && ps.map((p, i) => (i !== pag ? p : { ...p, capas: p.capas.filter((c) => c.id !== id) })));
+    mutar((ps) => ps.map((p, i) => (i !== pag ? p : { ...p, capas: p.capas.filter((c) => c.id !== id) })));
     setSel(null);
   };
   const mover = (id: string, dir: -1 | 1) =>
-    setPaginas(
-      (ps) =>
-        ps &&
-        ps.map((p, i) => {
-          if (i !== pag) return p;
-          const k = p.capas.findIndex((c) => c.id === id);
-          const n = k + dir;
-          if (k < 0 || n < 0 || n >= p.capas.length) return p;
-          const capas = [...p.capas];
-          [capas[k], capas[n]] = [capas[n], capas[k]];
-          return { ...p, capas };
-        })
+    mutar((ps) =>
+      ps.map((p, i) => {
+        if (i !== pag) return p;
+        const k = p.capas.findIndex((c) => c.id === id);
+        const n = k + dir;
+        if (k < 0 || n < 0 || n >= p.capas.length) return p;
+        const capas = [...p.capas];
+        [capas[k], capas[n]] = [capas[n], capas[k]];
+        return { ...p, capas };
+      })
     );
   const agregar = (c: Capa) => {
-    setPaginas((ps) => ps && ps.map((p, i) => (i === pag ? { ...p, capas: [...p.capas, c] } : p)));
+    mutar((ps) => ps.map((p, i) => (i === pag ? { ...p, capas: [...p.capas, c] } : p)));
     setSel(c.id);
   };
+  // cambia el estilo de la historia conservando sus textos y su foto
+  const aplicarEstilo = (estilo: string) => {
+    if (!pagina) return;
+    const por = (n: string) => pagina.capas.find((c) => c.nombre === n);
+    const acento = marca?.colorAcento && HEX.test(marca.colorAcento) ? marca.colorAcento : '#0E82EC';
+    const nueva = plantillaHistoria(estilo, {
+      titulo: por('Título')?.texto || '',
+      lineas: pagina.capas.filter((c) => /^Línea \d/.test(c.nombre)).map((c) => c.texto || ''),
+      cierre: por('Botón')?.texto || '',
+      nombre: por('Marca')?.texto || (marca?.nombre || '').toUpperCase(),
+      acento,
+      fondo: marca?.colorFondo && HEX.test(marca.colorFondo) ? marca.colorFondo : '#0b1020',
+      texto: '#ffffff',
+      foto: pagina.capas.find((c) => c.nombre === 'Foto')?.src,
+      logo: marca?.logoPath ? publica(marca.logoPath) : '',
+    });
+    mutar((ps) => ps.map((p, i) => (i === pag ? nueva : p)));
+    setSel(null);
+  };
+  const esHistoria = !!pagina && pagina.alto > pagina.ancho;
   const agregarTexto = () =>
     agregar({ id: uid(), tipo: 'texto', nombre: 'Texto nuevo', x: 80, y: Math.round((pagina?.alto || 1080) / 2), w: 900, h: 0, visible: true, texto: 'Texto nuevo', tam: 80, peso: 800, color: '#ffffff', sombra: true });
   const agregarForma = () =>
@@ -488,7 +656,7 @@ export const EditorCapas: FC<{
   };
 
   return (
-    <div className="fixed inset-0 z-[600] bg-black/70 flex flex-col p-[10px] md:p-[20px]">
+    <div className="fixed inset-0 z-[600] bg-black/70 flex flex-col p-[6px] md:p-[10px]">
       <div className="flex-1 min-h-0 rounded-[14px] bg-newBgColorInner border border-newTableBorder flex flex-col overflow-hidden">
         <div className="flex items-center justify-between gap-[10px] px-[16px] py-[10px] border-b border-newTableBorder flex-wrap">
           <div className="flex flex-col min-w-0">
@@ -496,6 +664,12 @@ export const EditorCapas: FC<{
             <span className="text-[11px] opacity-60">Tocá un elemento para moverlo, el cuadrito azul de la esquina cambia el tamaño, Suprimir lo borra.</span>
           </div>
           <div className="flex items-center gap-[8px]">
+            <button className={boton} onClick={deshacer} disabled={!pasado.current.length || guardando} title="Ctrl+Z">
+              ↶ Deshacer
+            </button>
+            <button className={boton} onClick={rehacer} disabled={!futuro.current.length || guardando} title="Ctrl+Y">
+              ↷ Rehacer
+            </button>
             <button className={botonP} onClick={guardar} disabled={guardando || !paginas}>
               {guardando ? 'Guardando...' : 'Guardar imagen'}
             </button>
@@ -508,8 +682,8 @@ export const EditorCapas: FC<{
         {!paginas || !pagina ? (
           <div className="flex-1 flex items-center justify-center opacity-70 text-[14px]">Cargando el editor…</div>
         ) : (
-          <div className="flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_340px]">
-            <div className="min-h-0 flex flex-col items-center justify-start gap-[8px] p-[12px] overflow-auto bg-black/20">
+          <div className="flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_minmax(420px,34%)]">
+            <div className="min-h-0 flex flex-col items-center justify-center gap-[8px] p-[8px] overflow-auto bg-black/10">
               {paginas.length > 1 && (
                 <div className="flex gap-[6px] flex-wrap justify-center">
                   {paginas.map((_, i) => (
@@ -526,7 +700,7 @@ export const EditorCapas: FC<{
                 onPointerUp={alSoltar}
                 onDoubleClick={() => areaTexto.current?.focus()}
                 className="rounded-[8px] shadow-lg touch-none cursor-move"
-                style={{ aspectRatio: `${pagina.ancho} / ${pagina.alto}`, height: pagina.alto > pagina.ancho ? 'calc(100vh - 190px)' : undefined, width: pagina.alto > pagina.ancho ? 'auto' : 'min(100%, calc(100vh - 230px))', maxWidth: '100%' }}
+                style={{ aspectRatio: `${pagina.ancho} / ${pagina.alto}`, height: pagina.alto > pagina.ancho ? 'calc(100vh - 150px)' : undefined, width: pagina.alto > pagina.ancho ? 'auto' : 'min(100%, calc(100vh - 190px))', maxWidth: '100%' }}
               />
             </div>
 
@@ -544,7 +718,20 @@ export const EditorCapas: FC<{
                 <Biblioteca cliente={pieza.customerId} onElegir={usarImagen} onCerrar={() => setSelector(null)} />
               )}
 
-              <label className="flex items-center gap-[8px] text-[12px]">
+              {esHistoria && (
+                <div className="flex flex-col gap-[6px]">
+                  <span className="text-[12px] font-[700] opacity-70">ESTILOS DE HISTORIA (conservan tu texto y tu foto)</span>
+                  <div className="grid grid-cols-3 gap-[6px]">
+                    {ESTILOS_HISTORIA.map(([id, nombre]) => (
+                      <button key={id} className={boton} onClick={() => aplicarEstilo(id)}>
+                        {nombre}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              <label className="flex items-center gap-[8px] text-[14px]">
                 Fondo de la página
                 <input type="color" value={HEX.test(pagina.fondo) ? pagina.fondo : '#000000'} onChange={(e) => cambiarPagina({ fondo: e.target.value })} />
               </label>
@@ -552,21 +739,26 @@ export const EditorCapas: FC<{
               <div className="flex flex-col gap-[4px]">
                 <span className="text-[11px] font-[700] opacity-70">CAPAS (la de arriba está al frente)</span>
                 {[...pagina.capas].reverse().map((c) => (
-                  <div key={c.id} onClick={() => setSel(c.id)} className={`flex items-center gap-[6px] px-[8px] py-[5px] rounded-[8px] border cursor-pointer text-[12px] ${sel === c.id ? 'border-[#0E82EC] bg-[#0E82EC]/10' : 'border-newTableBorder'}`}>
+                  <div key={c.id} onClick={() => setSel(c.id)} className={`flex items-center gap-[8px] px-[10px] py-[6px] rounded-[8px] border cursor-pointer text-[14px] ${sel === c.id ? 'border-[#0E82EC] bg-[#0E82EC]/10' : 'border-newTableBorder'}`}>
                     <button title={c.visible ? 'Ocultar' : 'Mostrar'} onClick={(e) => { e.stopPropagation(); cambiarCapa(c.id, { visible: !c.visible }); }}>
                       {c.visible ? '👁' : '🚫'}
                     </button>
                     <span className="flex-1 truncate">{c.tipo === 'texto' ? (c.texto || '').split('\n')[0].slice(0, 28) || c.nombre : c.nombre}</span>
-                    <button title="Subir" onClick={(e) => { e.stopPropagation(); mover(c.id, 1); }}>↑</button>
-                    <button title="Bajar" onClick={(e) => { e.stopPropagation(); mover(c.id, -1); }}>↓</button>
-                    <button title="Borrar" className="text-red-400" onClick={(e) => { e.stopPropagation(); borrarCapa(c.id); }}>🗑</button>
+                    <button title="Subir" className="w-[30px] h-[30px] rounded-[6px] border border-newTableBorder" onClick={(e) => { e.stopPropagation(); mover(c.id, 1); }}>↑</button>
+                    <button title="Bajar" className="w-[30px] h-[30px] rounded-[6px] border border-newTableBorder" onClick={(e) => { e.stopPropagation(); mover(c.id, -1); }}>↓</button>
+                    <button title="Borrar" className="h-[30px] px-[10px] rounded-[6px] border border-red-400 text-red-400 font-[600]" onClick={(e) => { e.stopPropagation(); borrarCapa(c.id); }}>Borrar</button>
                   </div>
                 ))}
               </div>
 
               {capaSel && (
                 <div className="flex flex-col gap-[8px] p-[10px] rounded-[10px] border border-newTableBorder">
-                  <span className="text-[11px] font-[700] opacity-70">{capaSel.nombre.toUpperCase()}</span>
+                  <div className="flex items-center justify-between gap-[8px]">
+                    <span className="text-[12px] font-[700] opacity-70">{capaSel.nombre.toUpperCase()}</span>
+                    <button className="h-[34px] px-[14px] rounded-[8px] border border-red-400 text-red-400 text-[14px] font-[600]" onClick={() => borrarCapa(capaSel.id)}>
+                      Borrar elemento
+                    </button>
+                  </div>
                   {capaSel.tipo === 'texto' && (
                     <>
                       <textarea ref={areaTexto} className={`${campo} resize-y`} rows={3} value={capaSel.texto || ''} onChange={(e) => cambiarCapa(capaSel.id, { texto: e.target.value })} />
@@ -624,7 +816,7 @@ export const EditorCapas: FC<{
 
 const Rango: FC<{ etiqueta: string; min: number; max: number; valor: number; onCambio: (v: number) => void }> = ({ etiqueta, min, max, valor, onCambio }) => (
   <label className="flex items-center gap-[8px] text-[12px]">
-    <span className="w-[110px] shrink-0">{etiqueta}</span>
+    <span className="w-[120px] shrink-0 text-[13px]">{etiqueta}</span>
     <input type="range" min={min} max={max} value={valor} onChange={(e) => onCambio(Number(e.target.value))} className="flex-1" />
     <span className="w-[34px] text-end opacity-70">{valor}</span>
   </label>
