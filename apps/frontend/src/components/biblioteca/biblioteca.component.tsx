@@ -2211,7 +2211,15 @@ export const BibliotecaComponent: FC = () => {
         const r = await fetch('/media/upload-simple', { method: 'POST', body: form });
         const medio = await r.json().catch(() => null);
         if (!r.ok || !medio?.id) {
-          toaster.show(`No se pudo subir "${f.name}"`, 'warning');
+          const motivo = String(medio?.message || '');
+          const porQue = /type/i.test(motivo)
+            ? 'formato no admitido: videos solo en MP4; imágenes JPG, PNG, WEBP, GIF'
+            : /large/i.test(motivo)
+            ? 'es muy pesado: imágenes hasta 10 MB y videos hasta 1 GB'
+            : r.status === 413
+            ? 'es muy pesado para el servidor'
+            : motivo || `error ${r.status}`;
+          toaster.show(`No se pudo subir "${f.name}": ${porQue}`, 'warning');
           continue;
         }
         if (esIdCliente(cliente)) {
