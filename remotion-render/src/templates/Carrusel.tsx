@@ -49,7 +49,7 @@ const Historia: React.FC<CarruselPaginaProps> = (p) => {
   const foto = /^https?:\/\//.test(p.foto || '') ? p.foto! : '';
   const acento = color.acento;
   // tamaño del título: se ajusta al largo del texto, con tope por estilo; Manrope es más ancha que Bebas
-  const tamTitulo = (tope: number) => Math.round(Math.min(tamanoTitulo(titulo, true) * 0.95, tope) * (manrope ? 0.62 : 1) * esc);
+  const tamTitulo = (tope: number) => Math.round(Math.min(tamanoTitulo(titulo, true) * 1.4, tope) * (manrope ? 0.78 : 1) * esc);
   const tamTexto = (base: number) => Math.round(base * (manrope ? 0.92 : 1) * esc);
   const pesoTitulo = manrope ? 800 : 400;
 
@@ -110,7 +110,7 @@ const Historia: React.FC<CarruselPaginaProps> = (p) => {
       <>
         {fotoCapa(0, 1100)}
         <div style={{ position: 'absolute', left: 0, top: 1020, width: 1080, height: 900, background: acento }} />
-        <div style={{ position: 'absolute', left: 80, right: 80, top: 1020, height: 900, display: 'flex', flexDirection: 'column', justifyContent: 'flex-end', paddingBottom: 130 }}>
+        <div style={{ position: 'absolute', left: 80, right: 80, top: 1020, height: 900, display: 'flex', flexDirection: 'column', justifyContent: 'center', paddingBottom: 60 }}>
           {tituloEl(130, '#fff')}
           <div style={{ height: 26 }} />
           {lineasTxt(48)}
