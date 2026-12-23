@@ -2081,14 +2081,63 @@ const ConfirmarBorrar: FC<{ nombre: string; onSi: () => Promise<void>; cerrar: (
   );
 };
 
+type ResultadoSubida = { ok: boolean; status: number; datos: any; fallo?: string };
+
+// Sube un archivo con XMLHttpRequest para poder informar el avance (fetch no lo permite)
+const subirConAvance = (
+  baseUrl: string,
+  archivo: File,
+  alAvanzar: (pct: number) => void,
+  alTerminarDeEnviar: () => void
+): Promise<ResultadoSubida> =>
+  new Promise((resolver) => {
+    const cookie = (n: string) =>
+      document.cookie
+        .split(';')
+        .map((p) => p.trim())
+        .find((p) => p.startsWith(n + '='))
+        ?.split('=')[1];
+    const form = new FormData();
+    form.append('file', archivo);
+    const xhr = new XMLHttpRequest();
+    xhr.open('POST', baseUrl + '/media/upload-simple');
+    xhr.withCredentials = true;
+    xhr.setRequestHeader('Accept', 'application/json');
+    const auth = cookie('auth');
+    const showorg = cookie('showorg');
+    if (auth) xhr.setRequestHeader('auth', auth);
+    if (showorg) xhr.setRequestHeader('showorg', showorg);
+    xhr.upload.onprogress = (e) => {
+      if (e.lengthComputable) alAvanzar(Math.min(99, Math.round((e.loaded / e.total) * 100)));
+    };
+    xhr.upload.onload = () => {
+      alAvanzar(100);
+      alTerminarDeEnviar();
+    };
+    xhr.onload = () => {
+      let datos: any = null;
+      try {
+        datos = JSON.parse(xhr.responseText);
+      } catch {}
+      resolver({ ok: xhr.status >= 200 && xhr.status < 300, status: xhr.status, datos });
+    };
+    xhr.onerror = () => resolver({ ok: false, status: 0, datos: null, fallo: 'se cortó la conexión mientras se subía' });
+    xhr.ontimeout = () => resolver({ ok: false, status: 0, datos: null, fallo: 'el servidor tardó demasiado en responder' });
+    xhr.onabort = () => resolver({ ok: false, status: 0, datos: null, fallo: 'la subida se canceló' });
+    xhr.send(form);
+  });
+
 export const BibliotecaComponent: FC = () => {
   const fetch = useFetch();
+  const { backendUrl } = useVariables();
   const toaster = useToaster();
   const modals = useModals();
   const [page, setPage] = useState(1);
   const [busqueda, setBusqueda] = useState('');
   const [busquedaActiva, setBusquedaActiva] = useState('');
   const [subiendo, setSubiendo] = useState(false);
+  const [avance, setAvance] = useState<{ nombre: string; pct: number; n: number; total: number; procesando: boolean } | null>(null);
+  const [errorSubida, setErrorSubida] = useState('');
   const [alSubir, setAlSubir] = useState<AlSubir>({ modo: 'automatico', cuenta: '' });
   const [cliente, setCliente] = useState('todos');
   const [estados, setEstados] = useState<Record<string, EstadoTrabajo>>({});
@@ -2205,11 +2254,18 @@ export const BibliotecaComponent: FC = () => {
     async (files: FileList | null) => {
       if (!files?.length) return;
       setSubiendo(true);
-      for (const f of Array.from(files)) {
-        const form = new FormData();
-        form.append('file', f);
-        const r = await fetch('/media/upload-simple', { method: 'POST', body: form });
-        const medio = await r.json().catch(() => null);
+      setErrorSubida('');
+      const lista = Array.from(files);
+      const fallos: string[] = [];
+      for (const [i, f] of lista.entries()) {
+        setAvance({ nombre: f.name, pct: 0, n: i + 1, total: lista.length, procesando: false });
+        const r = await subirConAvance(
+          backendUrl,
+          f,
+          (pct) => setAvance((a) => (a ? { ...a, pct } : a)),
+          () => setAvance((a) => (a ? { ...a, pct: 100, procesando: true } : a))
+        );
+        const medio = r.datos;
         if (!r.ok || !medio?.id) {
           const motivo = String(medio?.message || '');
           const porQue = /type/i.test(motivo)
@@ -2218,30 +2274,38 @@ export const BibliotecaComponent: FC = () => {
             ? 'es muy pesado: imágenes hasta 10 MB y videos hasta 1 GB'
             : r.status === 413
             ? 'es muy pesado para el servidor'
-            : motivo || `error ${r.status}`;
+            : r.fallo || motivo || `error ${r.status}`;
           toaster.show(`No se pudo subir "${f.name}": ${porQue}`, 'warning');
+          fallos.push(`"${f.name}": ${porQue}`);
           continue;
         }
-        if (esIdCliente(cliente)) {
-          // lo subido queda en el cliente elegido
-          await fetch(`/media/${medio.id}/editar`, { method: 'POST', body: JSON.stringify({ customerId: cliente }) });
-          medio.customerId = cliente;
-        }
-        const cuentaBorradores = cuentaParaSubir();
-        if (esVideo(medio.path) && alSubir.modo === 'automatico' && cuentaBorradores) {
-          // el crudo queda editado con la marca del cliente y con un borrador por red en el calendario
-          await empezar('automatico', medio, { cuenta: cuentaBorradores, cortarSilencios: true, medioId: medio.id });
-        } else if (esVideo(medio.path) && alSubir.modo !== 'nada') {
-          await empezar('limpio', medio, { cortarSilencios: true, medioId: medio.id });
+        setAvance((a) => (a ? { ...a, pct: 100, procesando: true } : a));
+        try {
+          if (esIdCliente(cliente)) {
+            // lo subido queda en el cliente elegido
+            await fetch(`/media/${medio.id}/editar`, { method: 'POST', body: JSON.stringify({ customerId: cliente }) });
+            medio.customerId = cliente;
+          }
+          const cuentaBorradores = cuentaParaSubir();
+          if (esVideo(medio.path) && alSubir.modo === 'automatico' && cuentaBorradores) {
+            // el crudo queda editado con la marca del cliente y con un borrador por red en el calendario
+            await empezar('automatico', medio, { cuenta: cuentaBorradores, cortarSilencios: true, medioId: medio.id });
+          } else if (esVideo(medio.path) && alSubir.modo !== 'nada') {
+            await empezar('limpio', medio, { cortarSilencios: true, medioId: medio.id });
+          }
+        } catch (e) {
+          fallos.push(`"${f.name}" se subió, pero no se pudo empezar la edición automática`);
         }
       }
       setSubiendo(false);
+      setAvance(null);
+      if (fallos.length) setErrorSubida(`No se pudo subir ${fallos.join(' · ')}`);
       if (archivo.current) archivo.current.value = '';
       setPage(1);
       mutate();
       recargarClientes();
     },
-    [alSubir, cliente, cuentas]
+    [alSubir, cliente, cuentas, backendUrl]
   );
 
   const recargarTodo = () => {
@@ -2415,6 +2479,32 @@ export const BibliotecaComponent: FC = () => {
           {pixabay && <PixabayBuscador onCerrar={() => setPixabay(false)} onImportado={() => { mutate(); recargarClientes(); }} />}
         </div>
       </div>
+
+      {avance && (
+        <div className="rounded-[10px] border border-[#0E82EC]/40 bg-[#0E82EC]/10 p-[12px] flex flex-col gap-[8px]">
+          <div className="flex items-center gap-[8px] text-[13px]">
+            <div className="flex-1 truncate">
+              {avance.total > 1 ? `(${avance.n} de ${avance.total}) ` : ''}
+              {avance.procesando ? 'Procesando en el servidor' : 'Subiendo'}: {avance.nombre}
+            </div>
+            <div className="font-[600]">{avance.procesando ? '…' : `${avance.pct}%`}</div>
+          </div>
+          <div className="h-[8px] w-full rounded-full bg-black/20 overflow-hidden">
+            <div
+              className={`h-full rounded-full bg-[#0E82EC] transition-all ${avance.procesando ? 'animate-pulse' : ''}`}
+              style={{ width: `${avance.pct}%` }}
+            />
+          </div>
+        </div>
+      )}
+      {errorSubida && (
+        <div className="rounded-[10px] border border-[#FF3F3F]/50 bg-[#FF3F3F]/10 p-[12px] flex items-start gap-[8px] text-[13px]">
+          <div className="flex-1">{errorSubida}</div>
+          <button className="font-[600]" onClick={() => setErrorSubida('')}>
+            Cerrar
+          </button>
+        </div>
+      )}
 
       <div className="flex flex-wrap items-center gap-[8px]">
         {[
