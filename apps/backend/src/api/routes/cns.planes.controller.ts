@@ -40,12 +40,13 @@ const MODELO = () => process.env.CNS_CONTENIDO_MODEL || 'openai/gpt-4.1-mini';
 const ZONA = '-03:00';
 
 /** Qué se genera en un plan: reels, carruseles o historias (se puede elegir más de uno). */
-type Tipo = 'reels' | 'carruseles' | 'historias';
-const TIPOS: Tipo[] = ['reels', 'carruseles', 'historias'];
+type Tipo = 'reels' | 'carruseles' | 'historias' | 'publicaciones';
+const TIPOS: Tipo[] = ['reels', 'carruseles', 'historias', 'publicaciones'];
 const FORMATOS_DE: Record<Tipo, string[]> = {
   reels: ['remotion-texto', 'remotion-fotos', 'grabar'],
   carruseles: ['remotion-carrusel'],
   historias: ['remotion-historia'],
+  publicaciones: ['publicacion'],
 };
 /** Plantillas, tipografías y tamaños de las historias con imagen. */
 const ESTILOS_HISTORIA = ['clasica', 'centrada', 'tarjeta', 'banda', 'minimal', 'cartel'];
@@ -54,9 +55,10 @@ const FUENTES_HISTORIA = ['marca', 'bebas', 'manrope'];
 const REDES_CON_HISTORIA = ['instagram', 'instagram-standalone', 'facebook'];
 
 /** Tipo de subida según el formato de la pieza: historia, carrusel o reel (Facebook solo distingue historia). */
-const tipoSubida = (formato: string, red: string): { post_type?: string } => {
+const tipoSubida = (formato: string, red: string, medios = 1): { post_type?: string } => {
   if (!REDES_CON_HISTORIA.includes(red)) return {};
   if (formato === 'remotion-historia') return { post_type: 'story' };
+  if (formato === 'publicacion') return red === 'facebook' ? {} : { post_type: medios > 1 ? 'carousel' : 'post' };
   if (red === 'facebook') return {};
   if (formato === 'remotion-carrusel') return { post_type: 'carousel' };
   return { post_type: 'reel' };
@@ -80,7 +82,7 @@ interface PiezaIA {
   hora?: string;
   titulo: string;
   objetivo?: string;
-  formato: 'remotion-texto' | 'remotion-fotos' | 'remotion-carrusel' | 'remotion-historia' | 'grabar';
+  formato: 'remotion-texto' | 'remotion-fotos' | 'remotion-carrusel' | 'remotion-historia' | 'publicacion' | 'grabar';
   gancho: string;
   frases?: string[];
   fotos?: number[];
@@ -367,7 +369,7 @@ export class CnsPlanesController {
               group: grupo,
               settings: {
                 __type: red.providerIdentifier,
-                ...tipoSubida(pieza.formato, red.providerIdentifier),
+                ...tipoSubida(pieza.formato, red.providerIdentifier, imagen.length || 1),
               } as any,
               value: [{ content: pieza.leyenda || pieza.titulo, id: makeId(10), delay: 0, image: imagen } as any],
             },
@@ -629,6 +631,7 @@ export class CnsPlanesController {
             '- "remotion-texto": un reel de texto animado (gancho + 3 a 6 frases cortas + cierre). Para tips, listas, mitos, preguntas, frases, promociones.\n' +
             '- "remotion-fotos": fotos del cliente con un texto en cada una (solo si hay fotos en su biblioteca; indicá los números de las fotos).\n' +
             '- "remotion-carrusel": un carrusel de imágenes (portada con el gancho, de 3 a 6 páginas con una idea cada una y cierre). Para guías, listas, pasos, comparaciones, mitos y datos para guardar. En "paginas" va {"titulo": máximo 4 palabras, "texto": una frase de máximo 14 palabras}.\n' +
+            '- "publicacion": una publicación del feed con la foto (o las fotos) del cliente tal cual, sin armar video ni diseño. En "fotos" poné el número de 1 a 5 imágenes (de la lista) y en "leyenda" la descripción completa para publicar, escrita mirando la imagen.\n' +
             '- "grabar": necesita a una persona en cámara (opinión, historia, detrás de escena, demo). Escribí el guion para grabar segundo a segundo ' +
             '(gancho A y B, qué se dice, qué se muestra, texto en pantalla, CTA).\n' +
             (pixabayActivo()
@@ -636,7 +639,7 @@ export class CnsPlanesController {
               : '') +
             'Preferí remotion cuando la pieza funcione sin persona; usá "grabar" cuando la cara y la voz sean la clave.\n\n' +
             'Respondé SOLO un JSON: {"piezas": [{"fecha": "YYYY-MM-DD", "hora": "HH:MM", "titulo": "...", "objetivo": "conocer|confiar|consultar", ' +
-            '"formato": "remotion-texto|remotion-fotos|remotion-carrusel|grabar", "gancho": "...", "frases": ["..."], "fotos": [1,2,3], "textos_fotos": ["..."], "paginas": [{"titulo": "...", "texto": "..."}], ' +
+            '"formato": "remotion-texto|remotion-fotos|remotion-carrusel|publicacion|grabar", "gancho": "...", "frases": ["..."], "fotos": [1,2,3], "textos_fotos": ["..."], "paginas": [{"titulo": "...", "texto": "..."}], ' +
             '"busqueda": "...", "busquedas": ["...", "...", "..."], "cierre": "...", "guion": "...", "leyenda": "texto para publicar con el video, con CTA y hashtags si corresponde"}]}. ' +
             'Las frases y textos en pantalla: cortas (máximo 8 palabras), sin emojis. ' +
             'ORTOGRAFÍA OBLIGATORIA: todo el texto en español rioplatense correcto, con TODAS las tildes y acentos (á é í ó ú), la ñ, la diéresis (ü) y los signos de apertura ¿ ¡ (por ejemplo "Café", "Cómo", "Atención", "¿Querés?"); nunca los omitas ni los reemplaces, porque el texto también se lee en voz alta. TONO: cercano, canchero y natural, como hablaría un argentino joven con un amigo (voseo, frases cortas y con ritmo, sin sonar a locutor ni a publicidad acartonada).',
@@ -660,6 +663,9 @@ export class CnsPlanesController {
             `Armá ${total} piezas entre ${op.desde} y ${hasta} (${op.porSemana} por semana, repartidas en días distintos, en horarios buenos para esas redes).` +
             (op.generarVideos ? '' : ' Esta vez NO se generan videos: todas las piezas tienen que ser "grabar".') +
             ` TIPOS DE CONTENIDO DE ESTE PLAN (obligatorio): ${op.tipos.map((t) => t.toUpperCase()).join(', ')}. Usá ÚNICAMENTE estos formatos: ${op.tipos.flatMap((t) => FORMATOS_DE[t]).map((f) => '"' + f + '"').join(', ')}${op.tipos.length > 1 ? '; repartí las piezas en partes parecidas entre los tipos' : ''}.` +
+            (op.tipos.includes('publicaciones')
+              ? ' "publicacion" = foto(s) de la biblioteca publicadas tal cual. Cada pieza usa imágenes DISTINTAS (repartilas entre las piezas, una o dos por publicación; si hay más de una, se sube como carrusel). "leyenda" tiene que ser la descripción lista para publicar: 2 a 4 párrafos cortos que hablen de lo que SE VE en la imagen, con un gancho en la primera línea, un CTA y hashtags. "gancho" es una frase corta con la idea de la publicación. Si no hay imágenes en la lista no se puede hacer publicaciones.'
+              : '') +
             (op.tipos.includes('historias')
               ? ' "remotion-historia" = una historia vertical de unos 10 segundos para Instagram o Facebook: "gancho" + 1 o 2 "frases" muy cortas (máximo 6 palabras) + "cierre"; sirve para avisos, promos del día, preguntas, recordatorios y novedades.' +
                 (op.imagenes.length
@@ -702,7 +708,8 @@ export class CnsPlanesController {
       if (formato === 'remotion-fotos' && !hayStock && (ctx.imagenes.length < 2 || !(pz.fotos || []).length)) formato = 'remotion-texto';
       if (formato === 'remotion-carrusel' && (pz.paginas || []).length < 2) formato = 'remotion-texto';
       const historiaConImagen = formato === 'remotion-historia' && op.imagenes.length > 0;
-      if (!op.generarVideos && !historiaConImagen && formato !== 'grabar' && formato !== 'remotion-carrusel') formato = 'grabar';
+      if (formato === 'publicacion' && !ctx.imagenes.length) formato = 'grabar';
+      if (!op.generarVideos && !historiaConImagen && formato !== 'grabar' && formato !== 'remotion-carrusel' && formato !== 'publicacion') formato = 'grabar';
 
       const pieza = await this._prisma.cnsPieza.create({
         data: {
@@ -717,6 +724,8 @@ export class CnsPlanesController {
           guion:
             formato === 'grabar'
               ? String(pz.guion || '')
+              : formato === 'publicacion'
+              ? String(pz.gancho || pz.titulo || '')
               : [pz.gancho, ...(pz.frases || pz.textos_fotos || (pz.paginas || []).map((x) => `${x.titulo}: ${x.texto || ''}`)), pz.cierre].filter(Boolean).join('\n'),
           leyenda: String(pz.leyenda || ''),
           datos: JSON.stringify(pz),
@@ -783,7 +792,18 @@ export class CnsPlanesController {
               if (c) clips.push(c);
             }
           }
-          if (formato === 'remotion-carrusel') {
+          if (formato === 'publicacion') {
+            // las fotos del cliente tal cual: no se renderiza nada
+            let elegidasPz = (pz.fotos || []).map((n) => ctx.imagenes[Number(n) - 1]).filter(Boolean).slice(0, 5);
+            if (!elegidasPz.length) elegidasPz = [ctx.imagenes[i % ctx.imagenes.length]];
+            for (const f of elegidasPz) medios.push({ id: f!.id, path: f!.path });
+            media = medios[0];
+            await this._prisma.cnsPieza.update({
+              where: { id: pieza.id },
+              data: { datos: JSON.stringify({ ...pz, medios: medios.map((m) => m.path) }) },
+            });
+            p.videos++;
+          } else if (formato === 'remotion-carrusel') {
             fotosFondo = fotosPlan.length ? fotosPlan : hayStock ? (await traerDePixabay('imagen', 3)).map((x) => x.url) : [];
             const imagenes = await renderCarrusel({
               ...comunes,
@@ -874,7 +894,7 @@ export class CnsPlanesController {
                 group: grupo,
                 settings: {
                   __type: red.providerIdentifier,
-                  ...tipoSubida(formato, red.providerIdentifier),
+                  ...tipoSubida(formato, red.providerIdentifier, medios.length || 1),
                 } as any,
                 value: [
                   {

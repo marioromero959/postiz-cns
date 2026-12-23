@@ -310,6 +310,7 @@ export const GenerarPlan: FC<{ onListo: () => void }> = ({ onListo }) => {
             { id: 'reels', nombre: 'Reels', ayuda: 'videos de 15 a 60 s' },
             { id: 'carruseles', nombre: 'Carruseles', ayuda: 'varias imágenes para deslizar' },
             { id: 'historias', nombre: 'Historias', ayuda: 'videos cortos de ~10 s (Instagram y Facebook)' },
+            { id: 'publicaciones', nombre: 'Publicaciones', ayuda: 'tus fotos tal cual, con la descripción escrita por la IA' },
           ].map((t) => (
             <label
               key={t.id}
@@ -604,6 +605,7 @@ const ETIQUETA_GUION: Record<string, string> = {
   grabar: 'GUION PARA GRABAR',
   'remotion-carrusel': 'TEXTO DEL CARRUSEL',
   'remotion-historia': 'TEXTO DE LA HISTORIA',
+  publicacion: 'IDEA DE LA PUBLICACIÓN',
 };
 
 /** Detalle de una pieza: guion y leyenda editables a todo el ancho, con copiar, y programación de la subida. */
@@ -716,7 +718,7 @@ const PiezaDetalle: FC<{ pieza: Pieza; onCambio: () => void }> = ({ pieza: p, on
     <div className="grid grid-cols-1 lg:grid-cols-[minmax(300px,440px)_minmax(0,1fr)] gap-x-[28px] gap-y-[14px] items-start">
       {editor}
       <div className="flex flex-col gap-[10px] lg:sticky lg:top-0 min-w-0">
-      {p.formato === 'remotion-carrusel' ? (
+      {p.formato === 'remotion-carrusel' || (p.formato === 'publicacion' && paginasCarrusel(p).length > 1) ? (
         <div className="flex flex-col gap-[6px]">
           <span className="text-[12px] font-[700] opacity-70">CARRUSEL ({paginasCarrusel(p).length} páginas)</span>
           <div className="flex gap-[10px] overflow-x-auto pb-[6px]">
