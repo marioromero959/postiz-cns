@@ -130,6 +130,31 @@ const fechaLarga = (d: string) =>
 const CLAVE_PLAN = 'cns-plan-en-curso';
 
 /** Generar un plan. */
+const ESTILOS_PLAN: [string, string][] = [
+  ['clasica', 'Clásica'],
+  ['centrada', 'Centrada'],
+  ['tarjeta', 'Tarjeta'],
+  ['banda', 'Banda de color'],
+  ['minimal', 'Minimal'],
+  ['cartel', 'Cartel'],
+];
+
+/** Dibujito de cómo queda cada estilo (9:16). */
+const MiniEstilo: FC<{ id: string }> = ({ id }) => {
+  const a = '#0E82EC';
+  const caja = (x: any) => <div style={{ position: 'absolute', borderRadius: 2, ...x }} />;
+  return (
+    <div style={{ position: 'relative', width: 54, height: 96, borderRadius: 6, overflow: 'hidden', background: id === 'minimal' ? '#0b1020' : 'linear-gradient(160deg,#64748b,#334155)' }}>
+      {id === 'clasica' && (<>{caja({ left: 5, right: 5, bottom: 26, height: 10, background: '#fff' })}{caja({ left: 5, width: 20, bottom: 20, height: 3, background: a })}{caja({ left: 5, width: 30, bottom: 8, height: 8, borderRadius: 8, background: a })}</>)}
+      {id === 'centrada' && (<>{caja({ left: 8, right: 8, top: 36, height: 10, background: '#fff' })}{caja({ left: 14, right: 14, top: 50, height: 4, background: '#cbd5e1' })}{caja({ left: 16, right: 16, top: 60, height: 8, borderRadius: 8, background: a })}</>)}
+      {id === 'tarjeta' && (<>{caja({ left: 4, right: 4, bottom: 6, height: 40, borderRadius: 6, background: '#fff' })}{caja({ left: 9, right: 12, bottom: 34, height: 6, background: '#111827' })}{caja({ left: 9, width: 24, bottom: 14, height: 7, borderRadius: 7, background: a })}</>)}
+      {id === 'banda' && (<>{caja({ left: 0, right: 0, bottom: 0, height: 46, background: a, borderRadius: 0 })}{caja({ left: 6, right: 8, bottom: 30, height: 8, background: '#fff' })}{caja({ left: 6, width: 26, bottom: 10, height: 7, borderRadius: 7, background: '#fff' })}</>)}
+      {id === 'minimal' && (<>{caja({ left: 6, width: 18, bottom: 50, height: 3, background: a })}{caja({ left: 6, right: 6, bottom: 36, height: 11, background: '#fff' })}{caja({ left: 6, width: 30, bottom: 28, height: 3, background: '#9ca3af' })}{caja({ left: 6, width: 24, bottom: 12, height: 7, borderRadius: 7, background: a })}</>)}
+      {id === 'cartel' && (<>{caja({ left: 5, right: 5, top: 12, height: 22, background: '#fff' })}{caja({ left: 5, width: 34, bottom: 22, height: 3, background: '#e2e8f0' })}{caja({ left: 5, width: 26, bottom: 8, height: 7, borderRadius: 7, background: a })}</>)}
+    </div>
+  );
+};
+
 export const GenerarPlan: FC<{ onListo: () => void }> = ({ onListo }) => {
   const fetch = useFetch();
   const toaster = useToaster();
@@ -147,6 +172,9 @@ export const GenerarPlan: FC<{ onListo: () => void }> = ({ onListo }) => {
   const [indicaciones, setIndicaciones] = useState('');
   const [elegidas, setElegidas] = useState<string[]>([]);
   const [tipos, setTipos] = useState<string[]>(['reels']);
+  const [estiloHistoria, setEstiloHistoria] = useState('clasica');
+  const [fuenteHistoria, setFuenteHistoria] = useState('marca');
+  const [tamHistoria, setTamHistoria] = useState(1);
   const { data: biblioteca } = useSWR<{ id: string; path: string; name: string; alt?: string | null; originalName?: string | null }[]>(
     cliente ? `plan-imagenes-${cliente}` : null,
     async () => {
@@ -210,7 +238,7 @@ export const GenerarPlan: FC<{ onListo: () => void }> = ({ onListo }) => {
   const empezar = async () => {
     const r = await fetch('/cns/planes', {
       method: 'POST',
-      body: JSON.stringify({ cliente, redes, desde, semanas, porSemana, generarVideos: videos, duracion, velocidad, indicaciones, imagenes: elegidas, tipos }),
+      body: JSON.stringify({ cliente, redes, desde, semanas, porSemana, generarVideos: videos, duracion, velocidad, indicaciones, imagenes: elegidas, tipos, estiloHistoria, fuenteHistoria, tamHistoria }),
     });
     const j = await r.json().catch(() => ({}));
     if (!r.ok || !j?.id) {
@@ -303,6 +331,47 @@ export const GenerarPlan: FC<{ onListo: () => void }> = ({ onListo }) => {
         </div>
         <span className="text-[12px] opacity-70">Todas las piezas del plan van a ser de este tipo.</span>
       </div>
+      {tipos.includes('historias') && (
+        <div className="flex flex-col gap-[10px] rounded-[10px] border border-newTableBorder p-[12px]">
+          <span className="text-[14px] font-[600]">Diseño de las historias</span>
+          <div className="flex flex-wrap gap-[10px]">
+            {ESTILOS_PLAN.map(([id, nombre]) => (
+              <button
+                key={id}
+                type="button"
+                disabled={!!enCurso}
+                onClick={() => setEstiloHistoria(id)}
+                className={`flex flex-col items-center gap-[6px] p-[6px] rounded-[8px] border-2 text-[12px] ${estiloHistoria === id ? 'border-[#0E82EC] bg-[#0E82EC]/10' : 'border-transparent'}`}
+              >
+                <MiniEstilo id={id} />
+                {nombre}
+              </button>
+            ))}
+          </div>
+          <div className="flex flex-wrap gap-[12px]">
+            <label className="flex flex-col gap-[6px]">
+              <span className="text-[13px]">Tipo de letra</span>
+              <select className={campo} value={fuenteHistoria} onChange={(e) => setFuenteHistoria(e.target.value)} disabled={!!enCurso}>
+                <option value="marca">La de la marca del cliente</option>
+                <option value="bebas">Bebas (condensada, para títulos)</option>
+                <option value="manrope">Manrope (moderna y redonda)</option>
+              </select>
+            </label>
+            <label className="flex flex-col gap-[6px]">
+              <span className="text-[13px]">Tamaño de las letras</span>
+              <select className={campo} value={tamHistoria} onChange={(e) => setTamHistoria(Number(e.target.value))} disabled={!!enCurso}>
+                <option value={0.8}>Chico</option>
+                <option value={1}>Normal</option>
+                <option value={1.2}>Grande</option>
+                <option value={1.4}>Extra grande</option>
+              </select>
+            </label>
+          </div>
+          <span className="text-[12px] opacity-70">
+            Las historias salen ya con este diseño, listas para publicar. Se arman sobre las imágenes de la biblioteca; después se pueden retocar en el editor.
+          </span>
+        </div>
+      )}
       <label className="flex items-center gap-[10px] text-[14px] cursor-pointer">
         <input type="checkbox" checked={videos} onChange={(e) => setVideos(e.target.checked)} disabled={!!enCurso} />
         Generar con Remotion los videos que se puedan (si no, todo queda para grabar)

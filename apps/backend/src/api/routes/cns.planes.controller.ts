@@ -47,6 +47,9 @@ const FORMATOS_DE: Record<Tipo, string[]> = {
   carruseles: ['remotion-carrusel'],
   historias: ['remotion-historia'],
 };
+/** Plantillas, tipografías y tamaños de las historias con imagen. */
+const ESTILOS_HISTORIA = ['clasica', 'centrada', 'tarjeta', 'banda', 'minimal', 'cartel'];
+const FUENTES_HISTORIA = ['marca', 'bebas', 'manrope'];
 /** Redes donde una historia se publica como historia (el resto la recibe como video común). */
 const REDES_CON_HISTORIA = ['instagram', 'instagram-standalone', 'facebook'];
 
@@ -115,6 +118,10 @@ export class CnsPlanesController {
       imagenes?: string[];
       /** qué generar: reels, carruseles y/o historias (por defecto, reels) */
       tipos?: string[];
+      /** historias con imagen: plantilla, tipografía y tamaño del texto */
+      estiloHistoria?: string;
+      fuenteHistoria?: string;
+      tamHistoria?: number;
     }
   ) {
     const cliente = await this._prisma.customer.findFirst({
@@ -146,6 +153,9 @@ export class CnsPlanesController {
       duracion: [15, 20, 30, 45, 60, 90, 120, 180].includes(Number(body.duracion)) ? Number(body.duracion) : 0,
       velocidad: Math.min(2, Math.max(0.8, Number(body.velocidad) || 1.25)),
       imagenes: (Array.isArray(body.imagenes) ? body.imagenes : []).map(String).slice(0, 30),
+      estiloHistoria: ESTILOS_HISTORIA.includes(String(body.estiloHistoria)) ? String(body.estiloHistoria) : 'clasica',
+      fuenteHistoria: FUENTES_HISTORIA.includes(String(body.fuenteHistoria)) ? String(body.fuenteHistoria) : 'marca',
+      tamHistoria: Math.min(1.4, Math.max(0.7, Number(body.tamHistoria) || 1)),
       tipos: (() => {
         const t = TIPOS.filter((x) => (Array.isArray(body.tipos) ? body.tipos : []).includes(x));
         return t.length ? t : (['reels'] as Tipo[]);
@@ -408,6 +418,9 @@ export class CnsPlanesController {
         historia: true,
         titulo: lineas[0],
         textoHistoria: medio.slice(0, 2).join('\n'),
+        estiloHistoria: datos.estiloHistoria,
+        familiaHistoria: datos.fuenteHistoria,
+        escalaHistoria: datos.tamHistoria,
         paginas: 'x',
         fotos: foto ? [foto] : [],
         tema: 'oscuro',
@@ -578,7 +591,7 @@ export class CnsPlanesController {
     planId: string,
     cliente: { id: string; name: string },
     redes: any[],
-    op: { desde: string; semanas: number; porSemana: number; indicaciones: string; generarVideos: boolean; duracion: number; velocidad: number; imagenes: string[]; tipos: Tipo[] }
+    op: { desde: string; semanas: number; porSemana: number; indicaciones: string; generarVideos: boolean; duracion: number; velocidad: number; imagenes: string[]; tipos: Tipo[]; estiloHistoria: string; fuenteHistoria: string; tamHistoria: number }
   ) {
     const marca = await this._prisma.cnsMarca.findUnique({ where: { customerId: cliente.id } });
     const ctx = await this.contexto(org, cliente.id, op.imagenes);
@@ -788,6 +801,9 @@ export class CnsPlanesController {
               historia: true,
               titulo: pz.gancho,
               textoHistoria: (pz.textos_fotos?.length ? pz.textos_fotos : pz.frases || []).slice(0, 2).join('\n'),
+              estiloHistoria: op.estiloHistoria,
+              familiaHistoria: op.fuenteHistoria,
+              escalaHistoria: op.tamHistoria,
               paginas: 'x',
               fotos: fotosPlan.slice(0, 1),
               tema: 'oscuro',
@@ -796,7 +812,7 @@ export class CnsPlanesController {
             const g = await this._mediaService.saveFile(org.id, archivo.split('/').pop()!, archivo, `${pz.titulo} (historia)`.slice(0, 120));
             await this._mediaService.editMedia(org.id, g.id, { customerId: cliente.id });
             media = { id: g.id, path: g.path };
-            await this._prisma.cnsPieza.update({ where: { id: pieza.id }, data: { datos: JSON.stringify({ ...pz, fotoFondo: fotosPlan[0] }) } });
+            await this._prisma.cnsPieza.update({ where: { id: pieza.id }, data: { datos: JSON.stringify({ ...pz, fotoFondo: fotosPlan[0], estiloHistoria: op.estiloHistoria, fuenteHistoria: op.fuenteHistoria, tamHistoria: op.tamHistoria }) } });
           } else {
           const video =
             formato === 'remotion-fotos'

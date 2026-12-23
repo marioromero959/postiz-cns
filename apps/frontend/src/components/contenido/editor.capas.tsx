@@ -22,6 +22,8 @@ export interface Capa {
   texto?: string;
   tam?: number;
   peso?: number;
+  /** tipografía: la de la marca (por defecto), Bebas o Manrope */
+  familia?: 'bebas' | 'manrope';
   color?: string;
   alinear?: 'left' | 'center' | 'right';
   interlineado?: number;
@@ -63,7 +65,8 @@ const publica = (u?: string | null) => (u ? u.replace(/^https?:\/\/postiz:5000/,
 const HEX = /^#[0-9a-fA-F]{6}$/;
 
 // ── dibujo ──────────────────────────────────────────────────────────────────
-const fuenteCss = (c: Capa) => `${c.peso || 400} ${c.tam || 48}px "${FAMILIA}", Impact, sans-serif`;
+const NOMBRE_FAMILIA: Record<string, string> = { bebas: 'Bebas Neue', manrope: 'Manrope' };
+const fuenteCss = (c: Capa) => `${c.peso || 400} ${c.tam || 48}px "${(c.familia && NOMBRE_FAMILIA[c.familia]) || FAMILIA}", Impact, sans-serif`;
 
 const partirLineas = (ctx: CanvasRenderingContext2D, c: Capa, maxW: number) => {
   ctx.font = fuenteCss(c);
@@ -207,10 +210,24 @@ interface DatosHistoria {
   texto: string;
   foto?: string;
   logo?: string;
+  /** tipografía (marca, bebas, manrope) y escala del texto */
+  familia?: string;
+  escala?: number;
 }
 const plantillaHistoria = (estilo: string, d: DatosHistoria): Pagina => {
   const capas: Capa[] = [];
-  const T = (parcial: Partial<Capa>): Capa => ({ id: uid(), tipo: 'texto', nombre: 'Texto', x: 80, y: 0, w: 920, h: 0, visible: true, tam: 54, peso: 600, color: '#ffffff', ...parcial });
+  const esc = Math.min(1.4, Math.max(0.7, Number(d.escala) || 1));
+  const fam: 'bebas' | 'manrope' | undefined = d.familia === 'bebas' || d.familia === 'manrope' ? d.familia : undefined;
+  const T = (parcial: Partial<Capa>): Capa => {
+    const c: Capa = { id: uid(), tipo: 'texto', nombre: 'Texto', x: 80, y: 0, w: 920, h: 0, visible: true, tam: 54, peso: 600, color: '#ffffff', ...parcial };
+    // tamaño elegido y tipografía: Manrope es más ancha que Bebas, así que el título se achica un poco
+    c.tam = Math.round((c.tam || 54) * esc * (fam === 'manrope' ? (c.nombre === 'Título' ? 0.7 : 0.92) : 1));
+    if (fam) {
+      c.familia = fam;
+      if (fam === 'bebas' && c.nombre === 'Título') c.peso = 400;
+    }
+    return c;
+  };
   const fotoCapas = (brillo: number, y = 0, alto = 1920) => {
     if (!d.foto) return;
     capas.push({ id: uid(), tipo: 'imagen', nombre: 'Fondo (desenfocado)', x: -120, y: y - 200, w: 1320, h: alto + 400, visible: true, bloqueada: true, src: d.foto, ajuste: 'cover', desenfoque: 40, brillo: 0.55 });
@@ -298,7 +315,7 @@ const construirInicial = (pieza: any, marca: Marca | undefined, datos: any): Pag
   const foto = publica(datos?.fotoFondo);
   if (pieza.formato === 'remotion-historia') {
     return [
-      plantillaHistoria('clasica', {
+      plantillaHistoria(ESTILOS_HISTORIA.some(([id]) => id === datos?.estiloHistoria) ? datos.estiloHistoria : 'clasica', {
         titulo: lineas[0] || '',
         lineas: medio.slice(0, 2),
         cierre,
@@ -308,6 +325,8 @@ const construirInicial = (pieza: any, marca: Marca | undefined, datos: any): Pag
         texto: '#ffffff',
         foto,
         logo: marca?.logoPath ? publica(marca.logoPath) : '',
+        familia: datos?.fuenteHistoria,
+        escala: datos?.tamHistoria,
       }),
     ];
   }
@@ -437,6 +456,18 @@ export const EditorCapas: FC<{
   const areaTexto = useRef<HTMLTextAreaElement>(null);
 
   // tipografía de la marca (mismo origen que Postiz: sin problemas de CORS)
+  useEffect(() => {
+    // Bebas y Manrope (las de los videos e historias de CNS)
+    [['Bebas Neue', 'bebas'], ['Manrope', 'manrope']].forEach(([nombre, archivo]) => {
+      new FontFace(nombre, `url(/cns-fuentes/${archivo}.woff2)`, { weight: '100 900' })
+        .load()
+        .then((f) => {
+          (document.fonts as any).add(f);
+          setVersion((v) => v + 1);
+        })
+        .catch(() => null);
+    });
+  }, []);
   useEffect(() => {
     if (!clientes) return;
     const url = marca?.fuentePath;
@@ -592,8 +623,14 @@ export const EditorCapas: FC<{
     setSel(c.id);
   };
   // cambia el estilo de la historia conservando sus textos y su foto
-  const aplicarEstilo = (estilo: string) => {
+  const [estiloAct, setEstiloAct] = useState<string>(datos?.estiloHistoria || 'clasica');
+  const [famHist, setFamHist] = useState<string>(datos?.fuenteHistoria || 'marca');
+  const [escHist, setEscHist] = useState<number>(Number(datos?.tamHistoria) || 1);
+  const aplicarEstilo = (estilo: string, familia = famHist, escala = escHist) => {
     if (!pagina) return;
+    setEstiloAct(estilo);
+    setFamHist(familia);
+    setEscHist(escala);
     const por = (n: string) => pagina.capas.find((c) => c.nombre === n);
     const acento = marca?.colorAcento && HEX.test(marca.colorAcento) ? marca.colorAcento : '#0E82EC';
     const nueva = plantillaHistoria(estilo, {
@@ -606,6 +643,8 @@ export const EditorCapas: FC<{
       texto: '#ffffff',
       foto: pagina.capas.find((c) => c.nombre === 'Foto')?.src,
       logo: marca?.logoPath ? publica(marca.logoPath) : '',
+      familia,
+      escala,
     });
     mutar((ps) => ps.map((p, i) => (i === pag ? nueva : p)));
     setSel(null);
@@ -723,11 +762,25 @@ export const EditorCapas: FC<{
                   <span className="text-[12px] font-[700] opacity-70">ESTILOS DE HISTORIA (conservan tu texto y tu foto)</span>
                   <div className="grid grid-cols-3 gap-[6px]">
                     {ESTILOS_HISTORIA.map(([id, nombre]) => (
-                      <button key={id} className={boton} onClick={() => aplicarEstilo(id)}>
+                      <button key={id} className={`${boton} ${estiloAct === id ? '!border-[#0E82EC]' : ''}`} onClick={() => aplicarEstilo(id)}>
                         {nombre}
                       </button>
                     ))}
                   </div>
+                  <div className="flex gap-[8px] flex-wrap items-center">
+                    <select className={`${campo} !w-auto`} value={famHist} onChange={(e) => aplicarEstilo(estiloAct, e.target.value, escHist)}>
+                      <option value="marca">Letra de la marca</option>
+                      <option value="bebas">Bebas</option>
+                      <option value="manrope">Manrope</option>
+                    </select>
+                    <select className={`${campo} !w-auto`} value={escHist} onChange={(e) => aplicarEstilo(estiloAct, famHist, Number(e.target.value))}>
+                      <option value={0.8}>Letras chicas</option>
+                      <option value={1}>Letras normales</option>
+                      <option value={1.2}>Letras grandes</option>
+                      <option value={1.4}>Letras extra grandes</option>
+                    </select>
+                  </div>
+                  <span className="text-[11px] opacity-60">Cambiar el estilo, la letra o el tamaño vuelve a armar el diseño con tu texto y tu foto.</span>
                 </div>
               )}
 
@@ -763,6 +816,11 @@ export const EditorCapas: FC<{
                     <>
                       <textarea ref={areaTexto} className={`${campo} resize-y`} rows={3} value={capaSel.texto || ''} onChange={(e) => cambiarCapa(capaSel.id, { texto: e.target.value })} />
                       <Rango etiqueta="Tamaño" min={12} max={300} valor={capaSel.tam || 48} onCambio={(v) => cambiarCapa(capaSel.id, { tam: v })} />
+                      <select className={`${campo} !w-auto`} value={capaSel.familia || 'marca'} onChange={(e) => cambiarCapa(capaSel.id, { familia: e.target.value === 'marca' ? undefined : (e.target.value as any) })}>
+                        <option value="marca">Letra de la marca</option>
+                        <option value="bebas">Bebas</option>
+                        <option value="manrope">Manrope</option>
+                      </select>
                       <div className="flex gap-[8px] items-center flex-wrap">
                         <label className="text-[12px] flex items-center gap-[6px]">Color <input type="color" value={HEX.test(capaSel.color || '') ? capaSel.color! : '#ffffff'} onChange={(e) => cambiarCapa(capaSel.id, { color: e.target.value })} /></label>
                         <select className={`${campo} !w-auto`} value={capaSel.peso || 400} onChange={(e) => cambiarCapa(capaSel.id, { peso: Number(e.target.value) })}>

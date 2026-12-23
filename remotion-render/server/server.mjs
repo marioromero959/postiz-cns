@@ -147,7 +147,7 @@ const prepararVoz = async (template, inputProps) => {
 const paginasDeCarrusel = (p) => {
   if (p.historia) {
     const f = (Array.isArray(p.fotos) ? p.fotos : []).map((x) => (typeof x === 'string' ? x : x?.path)).find((u) => /^https?:\/\//.test(u || ''));
-    return [{ acento: p.acento, tema: 'oscuro', marca: p.marca, tipo: 'historia', n: 1, total: 1, titulo: p.titulo || '', texto: String(p.textoHistoria || ''), cierre: p.cierre || '', web: p.web || '', foto: f || '' }];
+    return [{ acento: p.acento, tema: 'oscuro', marca: p.marca, tipo: 'historia', n: 1, total: 1, titulo: p.titulo || '', texto: String(p.textoHistoria || ''), cierre: p.cierre || '', web: p.web || '', foto: f || '', estilo: p.estiloHistoria, familia: p.familiaHistoria, escala: p.escalaHistoria }];
   }
   const lista = lineasDe(p.paginas, 8).map((l) => {
     const [titulo, ...resto] = l.split('|');
@@ -334,6 +334,11 @@ const servidor = http.createServer(async (req, res) => {
       if (plantilla.id === 'carrusel' && body.props?.historia) {
         inputProps.historia = true;
         inputProps.textoHistoria = String(body.props.textoHistoria || '').slice(0, 400);
+        inputProps.estiloHistoria = ['clasica', 'centrada', 'tarjeta', 'banda', 'minimal', 'cartel'].includes(body.props.estiloHistoria) ? body.props.estiloHistoria : 'clasica';
+        inputProps.familiaHistoria = ['marca', 'bebas', 'manrope'].includes(body.props.familiaHistoria) ? body.props.familiaHistoria : 'marca';
+        inputProps.escalaHistoria = Math.min(1.4, Math.max(0.7, Number(body.props.escalaHistoria) || 1));
+        // con Bebas o Manrope a propósito no se usa la tipografía del kit de marca
+        if (inputProps.familiaHistoria !== 'marca' && inputProps.marca) inputProps.marca.fuente = undefined;
       }
       // velocidad de la voz (1 = normal)
       inputProps.velocidad = Math.min(2, Math.max(0.8, Number(body.props?.velocidad) || 1.25));
