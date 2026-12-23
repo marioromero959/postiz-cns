@@ -58,6 +58,17 @@ export class InstagramProvider
     if (firstPost.length > 10) {
       return 'Instagram carousel only supports up to 10 media attachments';
     }
+    if (settings?.post_type === 'carousel' && firstPost.length < 2) {
+      return 'Un carrusel necesita al menos 2 imágenes o videos';
+    }
+    if (settings?.post_type === 'reel') {
+      if (firstPost.length !== 1) {
+        return 'Un reel lleva un solo video';
+      }
+      if (!firstPost.some((f) => (f?.path?.indexOf?.('mp4') ?? -1) > -1)) {
+        return 'Un reel tiene que ser un video (mp4)';
+      }
+    }
     if (this.assetBoolean(settings?.is_trial_reel)) {
       if ((firstPost?.length ?? 0) > 1) {
         return 'Trial Reels can only have one video';

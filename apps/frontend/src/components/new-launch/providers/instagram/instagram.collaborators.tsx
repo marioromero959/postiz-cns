@@ -18,12 +18,22 @@ const postType = [
   {
     value: 'post',
     key: 'instagram_post_type_post',
-    label: 'Post / Reel',
+    label: 'Publicación (foto o video)',
+  },
+  {
+    value: 'carousel',
+    key: 'instagram_post_type_carousel',
+    label: 'Carrusel (2 a 10)',
+  },
+  {
+    value: 'reel',
+    key: 'instagram_post_type_reel',
+    label: 'Reel (un video)',
   },
   {
     value: 'story',
     key: 'instagram_post_type_story',
-    label: 'Story',
+    label: 'Historia',
   },
 ];
 
@@ -77,7 +87,7 @@ const InstagramCollaborators: FC<{
         />
       )}
 
-      {postCurrentType === 'post' && (
+      {(postCurrentType === 'post' || postCurrentType === 'reel') && (
         <div className="mt-[18px]">
           <InstagramAudioSelector
             label={t(
@@ -90,7 +100,7 @@ const InstagramCollaborators: FC<{
         </div>
       )}
 
-      {postCurrentType === 'post' && (
+      {(postCurrentType === 'post' || postCurrentType === 'reel') && (
         <div className="mt-[18px] flex flex-col gap-[18px]">
           <Checkbox
             {...register('is_trial_reel', {

@@ -41,6 +41,8 @@ interface StoreState {
   comments: boolean | 'no-media';
   locked: boolean;
   hide: boolean;
+  tipoPublicacion: '' | 'post' | 'carousel' | 'reel' | 'story';
+  setTipoPublicacion: (t: '' | 'post' | 'carousel' | 'reel' | 'story') => void;
   setLocked: (locked: boolean) => void;
   integrations: Integrations[];
   selectedIntegrations: SelectedIntegrations[];
@@ -150,6 +152,7 @@ const initialState = {
   current: 'global',
   locked: false,
   hide: false,
+  tipoPublicacion: '' as '' | 'post' | 'carousel' | 'reel' | 'story',
   integrations: [] as Integrations[],
   selectedIntegrations: [] as SelectedIntegrations[],
   global: [] as Values[],
@@ -163,6 +166,7 @@ export const useLaunchStore = create<StoreState>()((set) => ({
     set((state) => ({
       current: current,
     })),
+  setTipoPublicacion: (t) => set(() => ({ tipoPublicacion: t })),
   addOrRemoveSelectedIntegration: (
     integration: Integrations,
     settings: any

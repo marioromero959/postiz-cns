@@ -53,6 +53,15 @@ const FUENTES_HISTORIA = ['marca', 'bebas', 'manrope'];
 /** Redes donde una historia se publica como historia (el resto la recibe como video común). */
 const REDES_CON_HISTORIA = ['instagram', 'instagram-standalone', 'facebook'];
 
+/** Tipo de subida según el formato de la pieza: historia, carrusel o reel (Facebook solo distingue historia). */
+const tipoSubida = (formato: string, red: string): { post_type?: string } => {
+  if (!REDES_CON_HISTORIA.includes(red)) return {};
+  if (formato === 'remotion-historia') return { post_type: 'story' };
+  if (red === 'facebook') return {};
+  if (formato === 'remotion-carrusel') return { post_type: 'carousel' };
+  return { post_type: 'reel' };
+};
+
 interface Plan {
   org: string;
   estado: 'procesando' | 'listo' | 'error';
@@ -358,7 +367,7 @@ export class CnsPlanesController {
               group: grupo,
               settings: {
                 __type: red.providerIdentifier,
-                ...(pieza.formato === 'remotion-historia' && REDES_CON_HISTORIA.includes(red.providerIdentifier) ? { post_type: 'story' } : {}),
+                ...tipoSubida(pieza.formato, red.providerIdentifier),
               } as any,
               value: [{ content: pieza.leyenda || pieza.titulo, id: makeId(10), delay: 0, image: imagen } as any],
             },
@@ -865,7 +874,7 @@ export class CnsPlanesController {
                 group: grupo,
                 settings: {
                   __type: red.providerIdentifier,
-                  ...(formato === 'remotion-historia' && REDES_CON_HISTORIA.includes(red.providerIdentifier) ? { post_type: 'story' } : {}),
+                  ...tipoSubida(formato, red.providerIdentifier),
                 } as any,
                 value: [
                   {
