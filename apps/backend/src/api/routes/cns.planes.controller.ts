@@ -288,7 +288,7 @@ export class CnsPlanesController {
 
   /** Programa la publicación de la pieza (en todas sus redes) para la fecha y hora dadas: sale sola. */
   @Post('/piezas/:id/programar')
-  async programar(@GetOrgFromRequest() org: Organization, @Param('id') id: string, @Body() body: { fecha: string }) {
+  async programar(@GetOrgFromRequest() org: Organization, @Param('id') id: string, @Body() body: { fecha: string; ahora?: boolean }) {
     const pieza = await this._prisma.cnsPieza.findFirst({ where: { id, orgId: org.id } });
     if (!pieza) throw new NotFoundException();
     if (pieza.estado !== 'lista') {
@@ -296,9 +296,10 @@ export class CnsPlanesController {
         pieza.estado === 'para-grabar' ? 'Primero subí el video grabado de esta pieza' : 'La pieza todavía no está lista'
       );
     }
-    const fecha = new Date(body?.fecha || '');
+    const ahora = body?.ahora === true;
+    const fecha = ahora ? new Date() : new Date(body?.fecha || '');
     if (isNaN(fecha.getTime())) throw new BadRequestException('Elegí una fecha y hora');
-    if (fecha.getTime() < Date.now() + 2 * 60000) throw new BadRequestException('La fecha tiene que ser futura (al menos en unos minutos)');
+    if (!ahora && fecha.getTime() < Date.now() + 2 * 60000) throw new BadRequestException('La fecha tiene que ser futura (al menos en unos minutos)');
     let posts = await this.postsDe(org.id, pieza);
     if (!posts.length) {
       // la pieza se generó cuando el cliente no tenía redes (o se borraron sus borradores): se crean con las redes de hoy

@@ -649,17 +649,18 @@ const PiezaDetalle: FC<{ pieza: Pieza; onCambio: () => void }> = ({ pieza: p, on
     return true;
   };
 
-  const programar = async () => {
+  const programar = async (ahora = false) => {
+    if (ahora && !window.confirm('¿Publicar ahora en todas las redes de esta pieza? Sale en cuanto se procese.')) return;
     if (sucio && !(await guardar())) return;
     setProgramando(true);
-    const r = await fetch(`/cns/piezas/${p.id}/programar`, { method: 'POST', body: JSON.stringify({ fecha: new Date(cuando).toISOString() }) });
+    const r = await fetch(`/cns/piezas/${p.id}/programar`, { method: 'POST', body: JSON.stringify(ahora ? { ahora: true } : { fecha: new Date(cuando).toISOString() }) });
     setProgramando(false);
     const j = await r.json().catch(() => ({}));
     if (!r.ok) {
       toaster.show(j?.message || 'No se pudo programar', 'warning');
       return;
     }
-    toaster.show(`Programada en ${j.programadas} red${j.programadas === 1 ? '' : 'es'}: sale sola el ${fechaLarga(j.fecha)}`, 'success');
+    toaster.show(ahora ? `Publicándose ahora en ${j.programadas} red${j.programadas === 1 ? '' : 'es'}` : `Programada en ${j.programadas} red${j.programadas === 1 ? '' : 'es'}: sale sola el ${fechaLarga(j.fecha)}`, 'success');
     onCambio();
   };
 
@@ -818,8 +819,11 @@ const PiezaDetalle: FC<{ pieza: Pieza; onCambio: () => void }> = ({ pieza: p, on
               <span className="text-[13px]">{pub?.estado === 'QUEUE' ? 'Cambiar fecha y hora' : 'Día y hora de subida'}</span>
               <input type="datetime-local" className={`${campo} !w-auto`} value={cuando} onChange={(e) => setCuando(e.target.value)} />
             </label>
-            <button className={botonPrincipal} onClick={programar} disabled={programando || guardando || !cuando}>
+            <button className={botonPrincipal} onClick={() => programar(false)} disabled={programando || guardando || !cuando}>
               {programando ? 'Programando...' : pub?.estado === 'QUEUE' ? 'Cambiar horario' : 'Programar subida'}
+            </button>
+            <button className={boton} onClick={() => programar(true)} disabled={programando || guardando}>
+              Publicar ahora
             </button>
             {!pub && (
               <button className={boton} onClick={crearBorradores} disabled={programando}>
