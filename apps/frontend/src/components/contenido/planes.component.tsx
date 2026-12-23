@@ -166,7 +166,7 @@ export const GenerarPlan: FC<{ onListo: () => void }> = ({ onListo }) => {
   const [desde, setDesde] = useState(manana);
   const [semanas, setSemanas] = useState(1);
   const [porSemana, setPorSemana] = useState(1);
-  const [videos, setVideos] = useState(true);
+  const [videos, setVideos] = useState(false);
   const [duracion, setDuracion] = useState(15);
   const [velocidad, setVelocidad] = useState(1.25);
   const [indicaciones, setIndicaciones] = useState('');
@@ -376,6 +376,7 @@ export const GenerarPlan: FC<{ onListo: () => void }> = ({ onListo }) => {
         <input type="checkbox" checked={videos} onChange={(e) => setVideos(e.target.checked)} disabled={!!enCurso} />
         Generar con Remotion los videos que se puedan (si no, todo queda para grabar)
       </label>
+      {!(tipos.length === 1 && tipos[0] === 'historias') && (
       <label className="flex flex-col gap-[6px] max-w-[260px]">
         <span className="text-[14px]">{videos ? 'Duración de los videos y guiones' : 'Duración del guion'}</span>
         <select className={campo} value={duracion} onChange={(e) => setDuracion(Number(e.target.value))} disabled={!!enCurso}>
@@ -392,6 +393,7 @@ export const GenerarPlan: FC<{ onListo: () => void }> = ({ onListo }) => {
           </span>
         )}
       </label>
+      )}
       {videos && (
         <label className="flex flex-col gap-[6px] max-w-[260px]">
           <span className="text-[14px]">Velocidad de la voz</span>
