@@ -161,7 +161,8 @@ export const ThirdPartyMedia: FC<{
   const modals = useModals();
 
   const thirdParties = useCallback(async () => {
-    return (await (await fetch('/third-party')).json()).filter(
+    const r = await (await fetch('/third-party')).json();
+    return (Array.isArray(r) ? r : []).filter(
       (f: any) => f.position === 'media'
     );
   }, []);
@@ -175,7 +176,7 @@ export const ThirdPartyMedia: FC<{
     refreshWhenOffline: false,
   });
 
-  if (isLoading || !data.length) {
+  if (isLoading || !data?.length) {
     return null;
   }
 

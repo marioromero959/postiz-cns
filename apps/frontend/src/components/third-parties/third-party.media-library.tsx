@@ -235,7 +235,8 @@ export const ThirdPartyMediaLibrary: FC<{
   const modals = useModals();
 
   const loadThirdParties = useCallback(async () => {
-    return (await (await fetch('/third-party')).json()).filter(
+    const r = await (await fetch('/third-party')).json();
+    return (Array.isArray(r) ? r : []).filter(
       (f: any) => f.position === 'media-library'
     );
   }, []);
